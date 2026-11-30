@@ -1,14 +1,22 @@
 name: run_ut_on_pr
 
+# 执行策略：
+# - 每个 pull_request 都会触发本工作流，保证 required check 始终上报状态；
+#   实际执行哪些测试由 detect_changes 依据改动路径决定，规则见 .github/ci/test_selection_map.json。
+# - 仅文档/注释/非代码资源：跳过测试，聚合 job 仍然为绿色。
+# - 仅 plugins/prefix_cache/**：只跑插件测试。
+# - 仅 .agents/**：只跑对应技能单测。
+# - 命中 ais_bench/**、tests/** 等核心路径，或出现未映射路径：回退全量 UT。
+# - PR 采用增量覆盖率门禁（只校验改动行）；schedule / workflow_dispatch /
+#   带 force-full-ut 标签的 PR 执行全量 UT 与全量覆盖率门禁。
 on:
   pull_request:
-    paths:
-      - 'ais_bench/**'
-      - 'tests/**'
-      - 'plugins/**'
-      - '.agents/**'
-      - '.github/workflows/run-ut-on-pr-py.yml'
   workflow_dispatch:
+    inputs:
+      force_full:
+        description: 'Run the full unit tests and the full coverage gate'
+        type: boolean
+        default: true
   schedule:
     - cron:  '0 1 * * *'
 
@@ -18,13 +26,62 @@ concurrency:
 
 env:
   PY310_VERSION: 3.10.12
+
 jobs:
-  pr_run_test:
+  detect_changes:
+    name: detect_changes
+    runs-on: [self-hosted, Linux, run]
+    timeout-minutes: 10
+    outputs:
+      run_core: ${{ steps.plan.outputs.run_core }}
+      run_prefix_cache: ${{ steps.plan.outputs.run_prefix_cache }}
+      run_ascend_skill: ${{ steps.plan.outputs.run_ascend_skill }}
+      run_devflow_skill: ${{ steps.plan.outputs.run_devflow_skill }}
+      enforce_full_coverage: ${{ steps.plan.outputs.enforce_full_coverage }}
+      plan_summary: ${{ steps.plan.outputs.reason }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v2
+        with:
+          fetch-depth: 0
+      - name: Compute test plan
+        id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          labels="${{ join(github.event.pull_request.labels.*.name, ' ') }}"
+          force_full="false"
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            force_full="true"
+          fi
+          if [ "${{ github.event.inputs.force_full }}" = "true" ]; then
+            force_full="true"
+          fi
+          if echo " ${labels} " | grep -qw -- "force-full-ut"; then
+            force_full="true"
+          fi
+          echo "enforce_full_coverage=${force_full}" >> "$GITHUB_OUTPUT"
+          if [ "${force_full}" = "true" ]; then
+            python3 .github/scripts/ci_test_plan.py --full --github-output "$GITHUB_OUTPUT"
+          else
+            git diff --name-only "${{ github.event.pull_request.base.sha }}" HEAD > changed_files.txt
+            cat changed_files.txt
+            python3 .github/scripts/ci_test_plan.py \
+              --changed-files changed_files.txt \
+              --github-output "$GITHUB_OUTPUT"
+          fi
+
+  core_unit_tests:
+    name: core_unit_tests
+    needs: detect_changes
+    if: needs.detect_changes.outputs.run_core == 'true'
     runs-on: [self-hosted, Linux, run]
     timeout-minutes: 20
     steps:
       - name: Checkout code
         uses: actions/checkout@v2
+        with:
+          fetch-depth: 0
       - name: Prepare - Install benchmark
         run: |
           pip3 install -e ./ -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com --use-pep517
@@ -32,18 +89,10 @@ jobs:
           pip3 install -r requirements/extra.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
           pip3 install -r requirements/datasets/bfcl_dependencies.txt --no-deps -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
           pip3 install -r requirements/datasets/geometry3k.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
-          # 安装 prefix_cache 插件（--no-deps：ais-bench-benchmark 已由上一步安装，
-          # 插件测试通过注入 FakeTokenizer 不依赖 transformers）
-          pip3 install -e plugins/prefix_cache --no-deps -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com --use-pep517
       - name: Run Test
         run: |
-          pip3 install pytest pytest-cov pytest-xdist -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
+          pip3 install pytest pytest-cov pytest-xdist diff-cover -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
           python3 tests/run_tests.py tests/UT -p 16
-
-      - name: Run Prefix Cache Test
-        run: |
-          python3 tests/run_tests.py plugins/prefix_cache/tests --source-dirs plugins/prefix_cache/ais_bench_prefix_cache --output test_reports/prefix_cache
-
       - name: Check Result
         run: |
           cur_dir=$(pwd)
@@ -63,27 +112,70 @@ jobs:
           else
             echo "[INFO] All test case passed. "
           fi
-          total_coverage=$(cat ${summary_path} | grep "Total coverage" | cut -d' ' -f3 | tr -d '%')
-          if python3 -c "exit(0 if float('$total_coverage') < 80 else 1)"; then
-            echo "[ERROR] Code total coverage is lower than 80.0%, current coverage is ${total_coverage}%. "
+
+          check_coverage() {
+            local name="$1"
+            local actual="$2"
+            local threshold="$3"
+            if python3 -c "exit(0 if float('${actual}') < ${threshold} else 1)"; then
+              echo "[ERROR] Code ${name} coverage is lower than ${threshold}%, current coverage is ${actual}%. "
+              exit 1
+            else
+              echo "[INFO] Code ${name} coverage is higher than ${threshold}%, current coverage is ${actual}%. "
+            fi
+          }
+
+          if [ "${{ needs.detect_changes.outputs.enforce_full_coverage }}" = "true" ]; then
+            # 全量入口（schedule / workflow_dispatch / force-full-ut）：沿用全量覆盖率门禁
+            total_coverage=$(cat ${summary_path} | grep "Total coverage" | cut -d' ' -f3 | tr -d '%')
+            check_coverage "total" "${total_coverage}" 80
+            line_coverage=$(cat ${summary_path} | grep "Line coverage" | cut -d' ' -f3 | tr -d '%')
+            check_coverage "line" "${line_coverage}" 80
+            branch_coverage=$(cat ${summary_path} | grep "Branch coverage" | cut -d' ' -f3 | tr -d '%')
+            check_coverage "branch" "${branch_coverage}" 60
+          else
+            # PR 增量覆盖率：只校验本次改动行，阈值与 tests/pytest.ini 的 fail_under 保持一致
+            threshold=$(python3 -c "import configparser; parser = configparser.ConfigParser(); parser.read('tests/pytest.ini'); print(parser.get('coverage:report', 'fail_under', fallback='80'))")
+            echo "[INFO] Checking incremental coverage of changed lines, threshold ${threshold}%. "
+            diff-cover test_reports/coverage.xml \
+              --compare-branch="${{ github.event.pull_request.base.sha }}" \
+              --fail-under="${threshold}"
+          fi
+      - name:  Uninstall benchmark
+        if: always()
+        run: |
+          pip3 uninstall ais_bench_benchmark -y
+          if [ $? -ne 0 ]; then
+            echo "[ERROR] Uninstall benchmark failed. "
             exit 1
           else
-            echo "[INFO] Code total coverage is higher than 80.0%, current coverage is ${total_coverage}%. "
+            echo "[INFO] Uninstall benchmark success. "
           fi
-          line_coverage=$(cat ${summary_path} | grep "Line coverage" | cut -d' ' -f3 | tr -d '%')
-          if python3 -c "exit(0 if float('$line_coverage') < 80 else 1)"; then
-            echo "[ERROR] Code line coverage is lower than 80.0%, current coverage is ${line_coverage}%. "
-            exit 1
-          else
-            echo "[INFO] Code line coverage is higher than 80.0%, current coverage is ${line_coverage}%. "
-          fi
-          branch_coverage=$(cat ${summary_path} | grep "Branch coverage" | cut -d' ' -f3 | tr -d '%')
-          if python3 -c "exit(0 if float('$branch_coverage') < 60 else 1)"; then
-            echo "[ERROR] Code branch coverage is lower than 60.0%, current coverage is ${branch_coverage}%. "
-            exit 1
-          else
-            echo "[INFO] Code branch coverage is higher than 60.0%, current coverage is ${branch_coverage}%. "
-          fi
+
+  prefix_cache_tests:
+    name: prefix_cache_tests
+    needs: detect_changes
+    if: needs.detect_changes.outputs.run_prefix_cache == 'true'
+    runs-on: [self-hosted, Linux, run]
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v2
+      - name: Prepare - Install benchmark and plugin
+        run: |
+          pip3 install -e ./ -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com --use-pep517
+          pip3 install -r requirements/api.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
+          pip3 install -r requirements/extra.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
+          # 安装 prefix_cache 插件（--no-deps：ais-bench-benchmark 已由上一步安装，
+          # 插件测试通过注入 FakeTokenizer 不依赖 transformers）
+          pip3 install -e plugins/prefix_cache --no-deps -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com --use-pep517
+      - name: Run Prefix Cache Test
+        run: |
+          pip3 install pytest pytest-cov pytest-xdist -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
+          python3 tests/run_tests.py plugins/prefix_cache/tests --source-dirs plugins/prefix_cache/ais_bench_prefix_cache --output test_reports/prefix_cache
+      - name: Check Result
+        run: |
+          cur_dir=$(pwd)
           pc_summary_path=${cur_dir}/test_reports/prefix_cache/test_summary.txt
           echo "pc_summary_path: ${pc_summary_path}"
           if [ -f ${pc_summary_path} ]; then
@@ -139,14 +231,17 @@ jobs:
             echo "[INFO] Uninstall prefix cache plugin success. "
           fi
 
-
   skill_unit_tests:
+    name: skill_unit_tests
+    needs: detect_changes
+    if: needs.detect_changes.outputs.run_ascend_skill == 'true' || needs.detect_changes.outputs.run_devflow_skill == 'true'
     runs-on: [self-hosted, Linux, run]
     timeout-minutes: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@v2
       - name: Run skill unit tests in an isolated environment
+        if: needs.detect_changes.outputs.run_ascend_skill == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -156,6 +251,7 @@ jobs:
           "$venv_dir/bin/python" -m ruff check --config .agents/skills/ascend-llm-deploy-eval/ruff.toml .agents/skills/ascend-llm-deploy-eval/scripts .agents/skills/ascend-llm-deploy-eval/tests
           "$venv_dir/bin/python" .agents/skills/ascend-llm-deploy-eval/tests/run_unit_tests.py --require-bash --output "$RUNNER_TEMP/ascend-skill-unit-tests.json"
       - name: Run aisbench-devflow unit tests in an isolated environment
+        if: needs.detect_changes.outputs.run_devflow_skill == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -165,16 +261,45 @@ jobs:
           "$venv_dir/bin/python" -m ruff check --config .agents/skills/aisbench-devflow/ruff.toml .agents/skills/aisbench-devflow/scripts .agents/skills/aisbench-devflow/tests
           "$venv_dir/bin/python" .agents/skills/aisbench-devflow/tests/run_unit_tests.py --output "$RUNNER_TEMP/devflow-skill-unit-tests.json"
       - name: Upload skill test report
-        if: always()
+        if: always() && needs.detect_changes.outputs.run_ascend_skill == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: ascend-skill-unit-tests
           path: ${{ runner.temp }}/ascend-skill-unit-tests.json
           if-no-files-found: warn
       - name: Upload devflow skill test report
-        if: always()
+        if: always() && needs.detect_changes.outputs.run_devflow_skill == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: devflow-skill-unit-tests
           path: ${{ runner.temp }}/devflow-skill-unit-tests.json
           if-no-files-found: warn
+
+  # 聚合 job：名称即分支保护中的 required check。
+  # 子任务被跳过视为通过，避免仅文档 PR 因没有执行测试而卡住合入。
+  pr_run_test:
+    name: pr_run_test
+    needs: [detect_changes, core_unit_tests, prefix_cache_tests, skill_unit_tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Aggregate test results
+        run: |
+          set -euo pipefail
+          echo "detect_changes=${{ needs.detect_changes.result }}"
+          echo "core_unit_tests=${{ needs.core_unit_tests.result }}"
+          echo "prefix_cache_tests=${{ needs.prefix_cache_tests.result }}"
+          echo "skill_unit_tests=${{ needs.skill_unit_tests.result }}"
+          echo "plan: ${{ needs.detect_changes.outputs.plan_summary }}"
+          for result in \
+            "${{ needs.detect_changes.result }}" \
+            "${{ needs.core_unit_tests.result }}" \
+            "${{ needs.prefix_cache_tests.result }}" \
+            "${{ needs.skill_unit_tests.result }}"; do
+            if [ "${result}" = "failure" ] || [ "${result}" = "cancelled" ]; then
+              echo "[ERROR] A required test job did not succeed: ${result}. "
+              exit 1
+            fi
+          done
+          echo "[INFO] All required test jobs passed or were intentionally skipped. "

@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "ignore": [
+    "docs/**",
+    "**/*.md",
+    "*.md",
+    "img/**",
+    "LICENSE",
+    "NOTICE",
+    "Third_Party_Open_Source_Software_Notice",
+    ".github/ISSUE_TEMPLATE/**",
+    ".github/pull_request_template.md"
+  ],
+  "suites": {
+    "core": [
+      "ais_bench/**",
+      "tests/**",
+      ".github/**",
+      "requirements/**",
+      "docker/**",
+      "smoke_tests/**",
+      "setup.py",
+      "MANIFEST.in",
+      ".coveragerc"
+    ],
+    "prefix_cache": [
+      "plugins/prefix_cache/**"
+    ],
+    "ascend_skill": [
+      ".agents/skills/ascend-llm-deploy-eval/**"
+    ],
+    "devflow_skill": [
+      ".agents/skills/aisbench-devflow/**"
+    ]
+  }
+}
