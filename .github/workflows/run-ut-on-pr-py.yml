@@ -42,8 +42,6 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v2
-        with:
-          fetch-depth: 0
       - name: Compute test plan
         id: plan
         shell: bash
@@ -64,7 +62,9 @@ jobs:
           if [ "${force_full}" = "true" ]; then
             python3 .github/scripts/ci_test_plan.py --full --github-output "$GITHUB_OUTPUT"
           else
-            git diff --name-only "${{ github.event.pull_request.base.sha }}" HEAD > changed_files.txt
+            base_sha="${{ github.event.pull_request.base.sha }}"
+            git fetch --no-tags --depth=1 origin "${base_sha}"
+            git diff --name-only "${base_sha}" HEAD > changed_files.txt
             cat changed_files.txt
             python3 .github/scripts/ci_test_plan.py \
               --changed-files changed_files.txt \
@@ -80,8 +80,6 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v2
-        with:
-          fetch-depth: 0
       - name: Prepare - Install benchmark
         run: |
           pip3 install -e ./ -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com --use-pep517
@@ -136,9 +134,12 @@ jobs:
           else
             # PR 增量覆盖率：只校验本次改动行，阈值与 tests/pytest.ini 的 fail_under 保持一致
             threshold=$(python3 -c "import configparser; parser = configparser.ConfigParser(); parser.read('tests/pytest.ini'); print(parser.get('coverage:report', 'fail_under', fallback='80'))")
+            base_sha="${{ github.event.pull_request.base.sha }}"
+            git fetch --no-tags --depth=1 origin "${base_sha}"
             echo "[INFO] Checking incremental coverage of changed lines, threshold ${threshold}%. "
             diff-cover test_reports/coverage.xml \
-              --compare-branch="${{ github.event.pull_request.base.sha }}" \
+              --compare-branch="${base_sha}" \
+              --diff-range-notation=.. \
               --fail-under="${threshold}"
           fi
       - name:  Uninstall benchmark
