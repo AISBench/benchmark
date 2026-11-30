@@ -995,6 +995,26 @@ class TestJudgeInfer:
 
         assert cfg['model_dataset_combinations'][0]['datasets'][0]['abbr'] == 'combo_dataset-judge_model'
 
+    def test_cfg_pre_process_deduplicates_shared_dataset_objects(self):
+        """combos 与 datasets 引用同一个数据集对象时，judge 后缀只能加一次"""
+        dataset = {
+            'abbr': 'test_dataset',
+            'judge_infer_cfg': {
+                'judge_model': {'abbr': 'judge_model'}
+            }
+        }
+        cfg = MockConfigDict({
+            'model_dataset_combinations': [{'datasets': [dataset]}],
+            'datasets': [dataset]
+        })
+
+        self.judge_infer_worker._cfg_pre_process(cfg)
+
+        assert dataset['abbr'] == 'test_dataset-judge_model'
+        assert self.judge_infer_worker.org_dataset_abbrs == {
+            'test_dataset-judge_model': 'test_dataset'
+        }
+
     def test_merge_datasets(self):
         """测试_merge_datasets方法"""
         task1 = {
