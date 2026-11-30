@@ -1675,8 +1675,13 @@ class TestExpandSweepCombinations(unittest.TestCase):
 
     def test_single_sweep_multi_model_sets_model_path_per_model(self):
         """单档 + 多模型 + tokenid 数据集：每个组合必须使用自己的 model_path"""
-        model_a = self._model(abbr="qwen-a", path="/ckpt/a")
-        model_b = self._model(abbr="qwen-b", path="/ckpt/b")
+        # V04 会校验 path 是否存在，必须用真实目录
+        path_a = os.path.join(self.model_dir, "a")
+        path_b = os.path.join(self.model_dir, "b")
+        os.makedirs(path_a, exist_ok=True)
+        os.makedirs(path_b, exist_ok=True)
+        model_a = self._model(abbr="qwen-a", path=path_a)
+        model_b = self._model(abbr="qwen-b", path=path_b)
         dataset = self._dataset()
 
         result = expand_sweep_combinations(
@@ -1686,7 +1691,7 @@ class TestExpandSweepCombinations(unittest.TestCase):
         self.assertEqual(len(result.combinations), 2)
         self.assertEqual(
             [combo["datasets"][0]["model_path"] for combo in result.combinations],
-            ["/ckpt/a", "/ckpt/b"],
+            [path_a, path_b],
         )
         self.assertEqual([m["abbr"] for m in result.models], ["qwen-a", "qwen-b"])
         self.assertTrue(all(m["batch_size"] == 8 for m in result.models))

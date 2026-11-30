@@ -1004,9 +1004,12 @@ class TestJudgeInfer:
             }
         }
         cfg = MockConfigDict({
-            'model_dataset_combinations': [{'datasets': [dataset]}],
-            'datasets': [dataset]
+            'model_dataset_combinations': [{'datasets': []}],
+            'datasets': []
         })
+        # MockConfigDict 构造时会重建嵌套对象，这里显式注入同一个对象
+        cfg['model_dataset_combinations'][0]['datasets'] = [dataset]
+        cfg['datasets'] = [dataset]
 
         self.judge_infer_worker._cfg_pre_process(cfg)
 
