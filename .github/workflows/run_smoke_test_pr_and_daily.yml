@@ -8,6 +8,9 @@ on:
     paths:
       - 'ais_bench/benchmark/**'
       - 'smoke_tests/**'
+      - 'requirements/**'
+      - 'requirements.txt'
+      - 'tools/infer_serve_simulator/**'
       - 'plugins/prefix_cache/**'
 
 concurrency:

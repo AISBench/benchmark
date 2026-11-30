@@ -75,7 +75,17 @@ class SmokeWorkflowTest(unittest.TestCase):
         steps = workflow['jobs']['pr_run_test']['steps']
         run_step = next(step for step in steps if step['name'] == 'Run Test')
         self.assertIn('-r requirements/test.txt', run_step['run'])
-        self.assertIn('Flask', (ROOT / 'requirements/test.txt').read_text(encoding='utf-8'))
+        self.assertIn('-r smoke-shared.txt', (ROOT / 'requirements/test.txt').read_text(encoding='utf-8'))
+        self.assertIn('Flask', (ROOT / 'requirements/smoke-shared.txt').read_text(encoding='utf-8'))
+
+    def test_shared_dependency_and_isolation_changes_trigger_ci(self):
+        triggers = WORKFLOW.get('on', WORKFLOW.get(True))
+        paths = triggers['pull_request']['paths']
+        for name in ('requirements/**', 'requirements.txt', 'tools/infer_serve_simulator/**'):
+            self.assertIn(name, paths)
+        ut = yaml.safe_load((ROOT / '.github/workflows/run-ut-on-pr-py.yml').read_text(encoding='utf-8'))
+        ut_triggers = ut.get('on', ut.get(True))
+        self.assertIn('smoke_tests/scripts/prepare_env.py', ut_triggers['pull_request']['paths'])
 
     def test_scheduled_smoke_forces_full_workload_before_execution(self):
         step = STEPS['Force full workload for scheduled smoke']

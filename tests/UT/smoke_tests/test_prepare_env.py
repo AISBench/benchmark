@@ -22,6 +22,7 @@ SPEC = importlib.util.spec_from_file_location('smoke_prepare_env', SCRIPT)
 env = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(env)
 REAL_LOCK = env.environment_lock
+REAL_ISOLATION_CHECK = env.require_isolated_environment
 
 
 class PrepareEnvTest(unittest.TestCase):
@@ -56,6 +57,7 @@ class PrepareEnvTest(unittest.TestCase):
         })
         stack.enter_context(mock.patch.dict(env.os.environ, environment, clear=True))
         stack.enter_context(mock.patch.object(env.Path, 'home', return_value=self.home))
+        stack.enter_context(mock.patch.object(env, 'require_isolated_environment'))
         self.pip = stack.enter_context(mock.patch.object(env.subprocess, 'check_call'))
         self.lock = stack.enter_context(mock.patch.object(
             env, 'environment_lock', side_effect=lambda identity: nullcontext()))
@@ -84,18 +86,22 @@ class PrepareEnvTest(unittest.TestCase):
     def stamp(self):
         return env.cache_path(self.repo, env.environment_identity())
 
-    def test_cold_then_warm_zero_pip_and_original_stages(self):
+    def test_constrained_stages_check_before_stamp_and_zero_pip_warm_hit(self):
         self.assertFalse(env.prepare(self.repo))
         self.assertTrue(self.stamp.is_file())
         calls = self.pip.call_args_list
-        self.assertEqual(len(calls), 5)
-        self.assertEqual(calls[1].args[0][4:], ['-e', '.', '--use-pep517'])
-        self.assertEqual(calls[3].args[0][-1], '--no-deps')
-        self.assertEqual(calls[4].args[0][-1], 'tools/infer_serve_simulator/requirements.txt')
-        for call in calls:
+        self.assertEqual(len(calls), 6)
+        self.assertEqual(calls[1].args[0][4:-2], ['-e', '.', '--use-pep517'])
+        self.assertEqual(calls[3].args[0][4:-2], ['-r', 'requirements/datasets/bfcl_dependencies.txt'])
+        self.assertEqual(calls[4].args[0][4:-2], ['-r', 'tools/infer_serve_simulator/requirements.txt'])
+        for call in calls[:5]:
             self.assertEqual(call.args[0][:4], [sys.executable, '-m', 'pip', 'install'])
+            self.assertEqual(call.args[0][-2:], ['-c', 'requirements/smoke-constraints.txt'])
             self.assertEqual(call.kwargs['cwd'], self.repo)
+            self.assertNotIn('--no-deps', call.args[0])
             self.assertNotIn('--no-build-isolation', call.args[0])
+        self.assertEqual(calls[5].args[0], [sys.executable, '-m', 'pip', 'check'])
+        self.assertEqual(calls[5].kwargs['cwd'], self.repo)
         self.pip.reset_mock()
         self.assertTrue(env.prepare(self.repo))
         self.pip.assert_not_called()
@@ -141,7 +147,7 @@ class PrepareEnvTest(unittest.TestCase):
         env.prepare(self.repo)
         self.pip.reset_mock()
         self.assertFalse(env.prepare(self.repo, force=True))
-        self.assertEqual(self.pip.call_count, 5)
+        self.assertEqual(self.pip.call_count, 6)
 
     def test_every_input_and_recursive_requirements_invalidate(self):
         self.put('smoke_tests/requirements.txt', '-r nested.txt\n')
@@ -159,7 +165,7 @@ class PrepareEnvTest(unittest.TestCase):
                 self.put(name, old + '\n# changed\n')
                 self.pip.reset_mock()
                 self.assertFalse(env.prepare(self.repo))
-                self.assertEqual(self.pip.call_count, 5)
+                self.assertEqual(self.pip.call_count, 6)
 
     def test_source_changes_stay_editable_without_reinstall(self):
         env.prepare(self.repo)
@@ -175,7 +181,7 @@ class PrepareEnvTest(unittest.TestCase):
             self.distributions[:] = remaining
             self.pip.reset_mock()
             self.assertFalse(env.prepare(self.repo))
-            self.assertEqual(self.pip.call_count, 5)
+            self.assertEqual(self.pip.call_count, 6)
 
     def test_missing_metadata_or_wrong_editable_never_stamps(self):
         for broken in ([], [self.dist('example')],
@@ -188,7 +194,7 @@ class PrepareEnvTest(unittest.TestCase):
                 self.distributions[:] = broken
                 self.pip.reset_mock()
                 self.assertFalse(env.prepare(self.repo))
-                self.assertEqual(self.pip.call_count, 5)
+                self.assertEqual(self.pip.call_count, 6)
                 self.assertFalse(self.stamp.exists())
 
     def test_editable_proof_rejects_wrong_root_noneditable_and_malformed_url(self):
@@ -214,7 +220,7 @@ class PrepareEnvTest(unittest.TestCase):
                                          if key == 'METADATA' else original(key))
         self.pip.reset_mock()
         self.assertFalse(env.prepare(self.repo))
-        self.assertEqual(self.pip.call_count, 5)
+        self.assertEqual(self.pip.call_count, 6)
 
     def test_each_failed_stage_removes_old_stamp_and_fails_fast(self):
         for failed in range(5):
@@ -240,14 +246,14 @@ class PrepareEnvTest(unittest.TestCase):
         self.pip.reset_mock()
         with mock.patch.object(env, 'environment_identity', return_value=dict(original, prefix='other')):
             self.assertFalse(env.prepare(self.repo))
-        self.assertEqual(self.pip.call_count, 5)
+        self.assertEqual(self.pip.call_count, 6)
         # Identical tracked files in another checkout still need their own stamp.
         other = self.repo.parent / 'other'
         shutil.copytree(self.repo, other)
         self.distributions[:] = [self.dist('ais_bench_benchmark', repo=other), self.dist('example')]
         self.pip.reset_mock()
         self.assertFalse(env.prepare(other))
-        self.assertEqual(self.pip.call_count, 5)
+        self.assertEqual(self.pip.call_count, 6)
         self.pip.reset_mock()
         self.assertTrue(env.prepare(other))
         self.pip.assert_not_called()
@@ -337,7 +343,7 @@ class PrepareEnvTest(unittest.TestCase):
         with mock.patch.object(env, '__file__', str(helper)), mock.patch.object(
                 env.metadata, 'distributions', side_effect=distributions):
             self.assertFalse(env.prepare(self.repo))
-            self.assertEqual(self.pip.call_count, 5)
+            self.assertEqual(self.pip.call_count, 6)
             stamp = self.stamp
             self.assertTrue(stamp.is_file())
             self.assertTrue(source.is_dir())
@@ -381,7 +387,7 @@ class PrepareEnvTest(unittest.TestCase):
         self.put('smoke_tests/requirements.txt',
                  '-r https://user:private-token@example.invalid/requirements.txt\n')
         env.prepare(self.repo)
-        self.assertEqual(self.pip.call_count, 5)
+        self.assertEqual(self.pip.call_count, 6)
         self.assertFalse(self.stamp.exists())
         self.assertIn('non-local/unresolved requirements include', self.output.getvalue())
         self.assertNotIn('private-token', self.output.getvalue())
@@ -393,7 +399,7 @@ class PrepareEnvTest(unittest.TestCase):
             helper.write_text('# helper version 2\n', encoding='utf-8')
             self.pip.reset_mock()
             self.assertFalse(env.prepare(self.repo))
-            self.assertEqual(self.pip.call_count, 5)
+            self.assertEqual(self.pip.call_count, 6)
             (self.repo / env.REQUIREMENTS[0]).unlink()
             self.pip.reset_mock()
             with self.assertRaises(OSError):
@@ -408,7 +414,7 @@ class PrepareEnvTest(unittest.TestCase):
         config.write_text('[global]\nconstraint = external.txt\n', encoding='utf-8')
         self.pip.reset_mock()
         self.assertFalse(env.prepare(self.repo))
-        self.assertEqual(self.pip.call_count, 5)
+        self.assertEqual(self.pip.call_count, 6)
         self.assertFalse(self.stamp.exists())
 
     def test_external_pip_constraints_bypass_warm_cache(self):
@@ -417,7 +423,7 @@ class PrepareEnvTest(unittest.TestCase):
             with self.subTest(name=name), mock.patch.dict(env.os.environ, {name: 'external.txt'}):
                 self.pip.reset_mock()
                 self.assertFalse(env.prepare(self.repo))
-                self.assertEqual(self.pip.call_count, 5)
+                self.assertEqual(self.pip.call_count, 6)
                 self.assertFalse(self.stamp.exists())
 
     def test_platform_lock_is_held_and_released_on_failure(self):
@@ -484,6 +490,171 @@ class PrepareEnvTest(unittest.TestCase):
             if child.poll() is None:
                 child.kill()
             child.communicate(timeout=5)
+
+    def test_pip_check_failure_removes_old_stamp_and_is_never_cached(self):
+        env.prepare(self.repo)
+        self.pip.reset_mock()
+        def fail_check(command, **kwargs):
+            if command[3:] == ['check']:
+                raise subprocess.CalledProcessError(1, command)
+        self.pip.side_effect = fail_check
+        for forced in (True, False):
+            with self.subTest(forced=forced):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    env.prepare(self.repo, force=forced)
+                self.assertFalse(self.stamp.exists())
+                self.assertEqual(self.pip.call_count, 6)
+                self.pip.reset_mock()
+
+    def test_old_unvalidated_schema_is_reinstalled_and_checked(self):
+        env.prepare(self.repo)
+        stamp = json.loads(self.stamp.read_text(encoding='utf-8'))
+        stamp['schema'] = 1
+        self.stamp.write_text(json.dumps(stamp), encoding='utf-8')
+        self.pip.reset_mock()
+        self.assertFalse(env.prepare(self.repo))
+        self.assertEqual(self.pip.call_count, 6)
+        self.assertEqual(json.loads(self.stamp.read_text())['schema'], env.STAMP_SCHEMA)
+        self.assertIn('unsupported stamp schema', self.output.getvalue())
+
+    def test_real_incompatible_metadata_fails_check_without_writing_stamp(self):
+        site = self.repo.parent / 'conflicting-site'
+        for name, version, requirement in (
+                ('smoke_review_consumer', '1.0', 'smoke-review-provider>=2'),
+                ('smoke_review_provider', '1.0', None)):
+            directory = site / (name + '-' + version + '.dist-info')
+            directory.mkdir(parents=True)
+            text = 'Metadata-Version: 2.1\nName: {}\nVersion: {}\n'.format(name, version)
+            if requirement:
+                text += 'Requires-Dist: ' + requirement + '\n'
+            (directory / 'METADATA').write_text(text, encoding='utf-8')
+            self.distributions.append(env.metadata.PathDistribution(directory))
+        # Readable/hashable metadata alone previously admitted this conflict.
+        self.assertIsNotNone(env.installed_state(self.repo))
+        def actual_check(command, **kwargs):
+            if command[3:] != ['check']:
+                return
+            checked = subprocess.run(command, cwd=self.repo, text=True,
+                                     capture_output=True, timeout=20,
+                                     env=dict(os.environ, PYTHONPATH=str(site)))
+            self.assertNotEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            self.assertIn('smoke-review-provider>=2', checked.stdout)
+            raise subprocess.CalledProcessError(checked.returncode, command)
+        self.pip.side_effect = actual_check
+        for attempt in range(2):
+            with self.subTest(attempt=attempt):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    env.prepare(self.repo)
+                self.assertFalse(self.stamp.exists())
+        self.assertEqual(self.pip.call_count, 12)
+
+    def test_shared_python_is_rejected_before_cache_or_install(self):
+        with mock.patch.object(env, 'require_isolated_environment', REAL_ISOLATION_CHECK), \
+                mock.patch.object(env.sys, 'prefix', 'shared'), \
+                mock.patch.object(env.sys, 'base_prefix', 'shared'):
+            with self.assertRaisesRegex(ValueError, 'dedicated venv'):
+                env.prepare(self.repo)
+        self.pip.assert_not_called()
+        self.lock.assert_not_called()
+
+    def test_venv_must_exclude_system_site_packages(self):
+        prefix = self.repo.parent / 'venv'
+        prefix.mkdir()
+        config = prefix / 'pyvenv.cfg'
+        with mock.patch.object(env.sys, 'prefix', str(prefix)), \
+                mock.patch.object(env.sys, 'base_prefix', 'other'):
+            for content in ('', 'include-system-site-packages = true\n'):
+                config.write_text(content, encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'include-system-site-packages'):
+                    REAL_ISOLATION_CHECK()
+            config.write_text('include-system-site-packages = false\n', encoding='utf-8')
+            REAL_ISOLATION_CHECK()
+
+    def test_default_venv_is_persistent_outside_checkout_and_python_scoped(self):
+        def create(command, **kwargs):
+            self.assertEqual(command[:3], [sys.executable, '-m', 'venv'])
+            target = Path(command[3])
+            python = target / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+            python.parent.mkdir(parents=True)
+            python.touch()
+            (target / 'pyvenv.cfg').write_text('include-system-site-packages = false\n')
+        self.pip.side_effect = create
+        python = env.ensure_venv(self.repo)
+        self.assertFalse(python.is_relative_to(self.repo))
+        self.assertEqual(python, env.ensure_venv(self.repo))
+        self.assertEqual(self.pip.call_count, 1)
+        identity = dict(env.environment_identity(), version='other-version')
+        with mock.patch.object(env, 'environment_identity', return_value=identity):
+            self.assertNotEqual(python, env.ensure_venv(self.repo))
+        self.assertEqual(self.pip.call_count, 2)
+
+    def test_custom_cache_cannot_place_default_venv_inside_checkout(self):
+        other_repo = self.repo.parent / 'environments'
+        with mock.patch.dict(os.environ, {'AISBENCH_SMOKE_CACHE_DIR': str(self.repo.parent / 'dependencies')}):
+            with self.assertRaisesRegex(ValueError, 'venv must be outside the repository'):
+                env.ensure_venv(other_repo)
+        self.pip.assert_not_called()
+        self.lock.assert_not_called()
+
+    def test_incomplete_venv_does_not_overwrite_existing_directory(self):
+        target = (env.cache_root(self.repo).parent / 'environments' /
+                  env.cache_scope(self.repo, env.environment_identity()))
+        target.mkdir(parents=True)
+        sentinel = target / 'keep'
+        sentinel.write_text('existing data', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'incomplete smoke venv'):
+            env.ensure_venv(self.repo)
+        self.assertEqual(sentinel.read_text(), 'existing data')
+        self.pip.assert_not_called()
+
+    def test_cli_can_select_default_venv_without_installing(self):
+        with mock.patch.object(env, 'ensure_venv', return_value=Path('/venv/bin/python')) as create, \
+                mock.patch.object(env, 'prepare') as prepare, \
+                mock.patch.object(sys, 'argv', [str(SCRIPT), '--repo', str(self.repo), '--venv-python']):
+            self.assertEqual(env.main(), 0)
+        create.assert_called_once_with(self.repo)
+        prepare.assert_not_called()
+        self.assertIn('/venv/bin/python', self.output.getvalue().replace('\\', '/'))
+
+    def test_install_redirection_environment_is_rejected_without_disclosing_values(self):
+        for name in ('PIP_TARGET', 'PIP_PREFIX', 'PIP_ROOT', 'PIP_PYTHON', 'PIP_USER'):
+            with self.subTest(name=name), mock.patch.dict(os.environ, {name: 'private-value'}):
+                with self.assertRaisesRegex(ValueError, name) as raised:
+                    env.reject_install_redirection()
+                self.assertNotIn('private-value', str(raised.exception))
+        for value in ('0', 'false', 'no', 'off'):
+            with mock.patch.dict(os.environ, {'PIP_USER': value}):
+                env.reject_install_redirection()
+
+    def test_install_redirection_in_user_and_explicit_config_is_rejected(self):
+        config = Path(os.environ['XDG_CONFIG_HOME']) / 'pip/pip.conf'
+        config.parent.mkdir(parents=True)
+        for section in ('global', 'install'):
+            for key in ('target', 'prefix', 'root', 'python', 'user'):
+                with self.subTest(section=section, key=key):
+                    config.write_text('[{}]\n{} = private-value\n'.format(section, key), encoding='utf-8')
+                    with self.assertRaisesRegex(ValueError, key) as raised:
+                        env.reject_install_redirection()
+                    self.assertNotIn('private-value', str(raised.exception))
+        config.write_text('[global]\nindex-url = https://example.invalid/%encoded\nuser = false\n', encoding='utf-8')
+        env.reject_install_redirection()
+        external = self.repo.parent / 'external-pip.conf'
+        external.write_text('[install]\ntarget = private-target\n', encoding='utf-8')
+        with mock.patch.dict(os.environ, {'PIP_CONFIG_FILE': str(external)}):
+            with self.assertRaisesRegex(ValueError, 'target'):
+                env.reject_install_redirection()
+        # Explicitly disabling pip config files also disables the rejected target.
+        config.write_text('[install]\ntarget = ignored\n', encoding='utf-8')
+        with mock.patch.dict(os.environ, {'PIP_CONFIG_FILE': os.devnull}):
+            env.reject_install_redirection()
+
+    def test_cli_can_validate_venv_without_setup_or_cache(self):
+        with mock.patch.object(env, 'require_isolated_environment') as check, \
+                mock.patch.object(env, 'prepare') as prepare, \
+                mock.patch.object(sys, 'argv', [str(SCRIPT), '--check-venv']):
+            self.assertEqual(env.main(), 0)
+        check.assert_called_once_with()
+        prepare.assert_not_called()
 
     def test_force_environment_flag(self):
         with mock.patch.object(env, 'prepare') as prepare, mock.patch.object(sys, 'argv', [str(SCRIPT)]):

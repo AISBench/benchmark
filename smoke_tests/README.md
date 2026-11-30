@@ -13,8 +13,19 @@ AISBench Smoke 是一个用于 AISBench 基准测试的自动化测试框架，�
 用例名称、标签、rank 分组及默认并发 50 保持不变。**快速模式缩小部分普通功能用例的数据覆盖，
 不等价于原负载的性能回归**；完整负载可通过 `AISBENCH_SMOKE_FAST=0` 恢复。
 
-`run_steps.sh` 使用同一解释器安装依赖、运行框架和启动 simulator。首次迁移/依赖变化时仍执行五步 pip；
-仅当依赖输入、解释器、仓库路径和已安装包元数据匹配时跳过安装。
+`run_steps.sh` 默认在 checkout 外创建并复用专用 venv（按仓库路径与 bootstrap Python 隔离），
+使用其同一解释器安装依赖、运行框架和启动 simulator，不修改 runner/开发者的全局 Python。
+若显式指定 `AISBENCH_SMOKE_PYTHON`，必须指向专用 venv，且 `include-system-site-packages = false`；
+共享解释器会在任何 pip 安装前被拒绝；`PIP_TARGET`/`PIP_PREFIX`/`PIP_ROOT`/`PIP_PYTHON`/用户安装及
+对应 pip 配置中的安装重定向也会被拒绝，避免 venv 安装被导向共享目录。
+创建 venv 需要 bootstrap Python 支持 `python3 -m venv`（Debian/Ubuntu 需预装对应 `python3-venv` 包）。
+首次迁移/依赖变化时执行五步 pip，各步统一使用 `requirements/smoke-constraints.txt`，
+BFCL 段正常解析传递依赖；安装后必须通过同一解释器的 `pip check` 才能写成功缓存。
+旧版未验证的 stamp 会失效；仅当依赖输入、解释器、仓库路径和已验证的包元数据匹配时跳过安装。
+`pip check` 校验已安装发行版的依赖关系，不校验历史 requirements 文件的所有 pin；共享约束负责安装期版本边界。
+五个轻量依赖统一声明在 `requirements/smoke-shared.txt`；约束复用 BFCL 的 pin，并限定与 `jiter==0.10.0`
+兼容的 OpenAI 版本。BFCL 的 `google-auth` pin 已对齐现有 `google-genai` 的最低要求。
+迁移后的每台 runner 都需先冷装专用 venv，不复用原共享 Python 的依赖缓存；不要用此前热缓存耗时预测首次安装。
 缓存已移到 checkout 工作区外：Linux 默认 `${XDG_CACHE_HOME:-$HOME/.cache}/aisbench/smoke/dependencies/`；
 Windows 默认 `%LOCALAPPDATA%/aisbench/smoke/dependencies/`，macOS 默认 `~/Library/Caches/aisbench/smoke/dependencies/`。
 `AISBENCH_SMOKE_CACHE_DIR` 可覆盖；位于仓库内的路径（包括符号链接）会被拒绝，避免被 `git clean -ffdx` 删除。
@@ -26,8 +37,8 @@ LPT 历史默认也保存在该持久目录，并按 fast/full 模式隔离；�
 
 | 配置 | 默认值 / 行为 |
 | --- | --- |
-| `AISBENCH_SMOKE_PYTHON` | `python3`；可指定虚拟环境 Python（在入口处解析为绝对路径） |
-| `AISBENCH_SMOKE_FORCE_INSTALL=1` | 强制重装；也可执行 `python3 smoke_tests/scripts/prepare_env.py --force` |
+| `AISBENCH_SMOKE_PYTHON` | 未设置时自动使用持久化专用 venv；显式指定时只接受隔离 venv Python |
+| `AISBENCH_SMOKE_FORCE_INSTALL=1` | 强制重装并重新执行 `pip check`；不删除专用 venv |
 | `AISBENCH_SMOKE_CACHE_DIR` | checkout 外的缓存目录；默认见上文 |
 | `AISBENCH_SMOKE_SETUP_LOCK_TIMEOUT` | 最多等锁 `120` 秒，必须为正有限数 |
 | `AISBENCH_SMOKE_HISTORY_PATH` | 默认由入口选择持久历史；可覆盖为独立绝对路径 |
@@ -41,10 +52,10 @@ LPT 历史默认也保存在该持久目录，并按 fast/full 模式隔离；�
 其中三个 GSM8K 配置从最多 100 条变为 20 条，CEval 取固定前 3 科、每科最多 20 条。
 只有 simulator 收到精确模型标记 `aisbench-smoke-functional/qwen` 且启用 fast 时，才为该请求使用
 非零短延迟（TTFT/E2EL 5ms，TPOT 系数 1ms）；不改全局 YAML 或其他请求。
-**压力、高并发、中断/续推、稳态重算、非 OpenAI 后端及原有断言均保持原样。**
+**除下述 `pressure_dataset_ceval` 外的压力用例，以及高并发、中断/续推、稳态重算、非 OpenAI 后端及原有断言保持原样。**
 真实服务或需要完整数据/时延覆盖时必须使用 `AISBENCH_SMOKE_FAST=0`。
 
-另有两处只影响关键路径的快速模式约束：
+另有三处针对关键路径的快速模式约束（均会改变原始测试负载）：
 
 - **judge 用例**：裁判模型 `max_out_len` 由 512 降到 16。判分模板只要求输出 `A`/`B`，
   而模拟服务按 token 流式延时，512 上限使每个判分请求约 5 秒，是当前最长的用例。
@@ -54,7 +65,7 @@ LPT 历史默认也保存在该持久目录，并按 fast/full 模式隔离；�
   压力发送窗口仍由 `--pressure-time` 控制。
 - **sharegpt 多轮性能用例**：数据集指向运行期生成的 1 条两轮会话。
   `ShareGPTDataset.load` 会整份加载并逐轮分词 ShareGPT 文件（本机实测约 5 分钟），
-  而该用例 `test_range` 本来就只取 1 条会话；请求数、协议与产物校验不变。
+  而该用例 `test_range` 本来就只取 1 条会话；保留多轮协议链路与产物校验，但不保证与原会话的轮数/内容等价。
 
 实测分解见 `[slowest]` 与各用例 `tmplog.txt`；这些裁剪都会降低覆盖，需要用完整负载复核时设为 0。
 
@@ -78,6 +89,12 @@ or real external services. PR CI defaults to fast; scheduled CI always forces fu
 to full. The repository Variable `AISBENCH_SMOKE_FAST` can override PR/manual runs, but not scheduled runs.
 Verify the `[profile]` line rather than assuming a mode.
 Cache and mode-specific LPT history now live outside checkout; paths inside the repo are rejected.
+The entrypoint creates/reuses a dedicated, checkout-external venv by default. An explicit
+`AISBENCH_SMOKE_PYTHON` must be an isolated venv without system site-packages; global Python is rejected
+before installation. All stages use the same smoke constraints and resolve BFCL transitive dependencies.
+A successful `pip check` is required before writing a stamp; old unvalidated stamps are invalidated.
+The check validates installed distribution dependencies, not every historical requirements-file pin.
+UT CI also uses a per-job venv instead of changing the runner's shared packages.
 The first migrated run is cold; a second run on the same runner/environment should report a cache hit
 unless inputs/installed metadata changed. Lock wait is bounded (120 seconds by default).
 CI prints per-case wall times including cleanup, a 30-second unfinished-task heartbeat, and the slowest ten;
@@ -86,8 +103,9 @@ CI prints per-case wall times including cleanup, a 30-second unfinished-task hea
 轻量回归测试 / Lightweight regression tests (no models, NPU, real pip installs or external services):
 
 ```bash
-python3 -m pip install -r requirements/test.txt mmengine-lite
-python3 -m pytest tests/UT/smoke_tests -q
+python3 -m venv /tmp/aisbench-smoke-ut
+/tmp/aisbench-smoke-ut/bin/python -m pip install -c requirements/smoke-constraints.txt -r requirements/test.txt mmengine-lite
+/tmp/aisbench-smoke-ut/bin/python -m pytest tests/UT/smoke_tests -q
 ```
 
 ### CI 对照 / CI comparison

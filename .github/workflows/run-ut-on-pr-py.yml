@@ -5,6 +5,11 @@ on:
     paths:
       - 'ais_bench/**'
       - 'tests/**'
+      - 'requirements/**'
+      - 'requirements.txt'
+      - 'smoke_tests/requirements.txt'
+      - 'smoke_tests/scripts/prepare_env.py'
+      - 'tools/infer_serve_simulator/requirements.txt'
       - 'plugins/**'
       - '.agents/**'
       - '.github/workflows/run-ut-on-pr-py.yml'
@@ -22,27 +27,37 @@ jobs:
   pr_run_test:
     runs-on: [self-hosted, Linux, run]
     timeout-minutes: 20
+    env:
+      UT_VENV: ${{ runner.temp }}/aisbench-ut-${{ github.run_id }}-${{ github.run_attempt }}
+      UT_PYTHON: ${{ runner.temp }}/aisbench-ut-${{ github.run_id }}-${{ github.run_attempt }}/bin/python
+      PIP_CONSTRAINT: ${{ github.workspace }}/requirements/smoke-constraints.txt
     steps:
       - name: Checkout code
         uses: actions/checkout@v2
+      - name: Create isolated UT environment
+        run: |
+          python3 -m venv "$UT_VENV"
+          echo "$UT_VENV/bin" >> "$GITHUB_PATH"
+          "$UT_PYTHON" smoke_tests/scripts/prepare_env.py --check-venv
       - name: Prepare - Install benchmark
         run: |
-          pip3 install -e ./ -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com --use-pep517
-          pip3 install -r requirements/api.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
-          pip3 install -r requirements/extra.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
-          pip3 install -r requirements/datasets/bfcl_dependencies.txt --no-deps -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
-          pip3 install -r requirements/datasets/geometry3k.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
-          # 安装 prefix_cache 插件（--no-deps：ais-bench-benchmark 已由上一步安装，
-          # 插件测试通过注入 FakeTokenizer 不依赖 transformers）
-          pip3 install -e plugins/prefix_cache --no-deps -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com --use-pep517
+          "$UT_PYTHON" -m pip install -c requirements/smoke-constraints.txt -e ./ -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com --use-pep517
+          "$UT_PYTHON" -m pip install -c requirements/smoke-constraints.txt -r requirements/api.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
+          "$UT_PYTHON" -m pip install -c requirements/smoke-constraints.txt -r requirements/extra.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
+          # Resolve BFCL metadata too: --no-deps omitted pathlib and hid pin conflicts.
+          "$UT_PYTHON" -m pip install -c requirements/smoke-constraints.txt -r requirements/datasets/bfcl_dependencies.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
+          "$UT_PYTHON" -m pip install -c requirements/smoke-constraints.txt -r requirements/datasets/geometry3k.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
+          # Benchmark is already installed; plugin tests inject FakeTokenizer.
+          "$UT_PYTHON" -m pip install -c requirements/smoke-constraints.txt -e plugins/prefix_cache --no-deps -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com --use-pep517
       - name: Run Test
         run: |
-          pip3 install -r requirements/test.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
-          python3 tests/run_tests.py tests/UT -p 16
+          "$UT_PYTHON" -m pip install -c requirements/smoke-constraints.txt -r requirements/test.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
+          "$UT_PYTHON" -m pip check
+          "$UT_PYTHON" tests/run_tests.py tests/UT -p 16
 
       - name: Run Prefix Cache Test
         run: |
-          python3 tests/run_tests.py plugins/prefix_cache/tests --source-dirs plugins/prefix_cache/ais_bench_prefix_cache --output test_reports/prefix_cache
+          "$UT_PYTHON" tests/run_tests.py plugins/prefix_cache/tests --source-dirs plugins/prefix_cache/ais_bench_prefix_cache --output test_reports/prefix_cache
 
       - name: Check Result
         run: |
@@ -64,21 +79,21 @@ jobs:
             echo "[INFO] All test case passed. "
           fi
           total_coverage=$(cat ${summary_path} | grep "Total coverage" | cut -d' ' -f3 | tr -d '%')
-          if python3 -c "exit(0 if float('$total_coverage') < 80 else 1)"; then
+          if "$UT_PYTHON" -c "exit(0 if float('$total_coverage') < 80 else 1)"; then
             echo "[ERROR] Code total coverage is lower than 80.0%, current coverage is ${total_coverage}%. "
             exit 1
           else
             echo "[INFO] Code total coverage is higher than 80.0%, current coverage is ${total_coverage}%. "
           fi
           line_coverage=$(cat ${summary_path} | grep "Line coverage" | cut -d' ' -f3 | tr -d '%')
-          if python3 -c "exit(0 if float('$line_coverage') < 80 else 1)"; then
+          if "$UT_PYTHON" -c "exit(0 if float('$line_coverage') < 80 else 1)"; then
             echo "[ERROR] Code line coverage is lower than 80.0%, current coverage is ${line_coverage}%. "
             exit 1
           else
             echo "[INFO] Code line coverage is higher than 80.0%, current coverage is ${line_coverage}%. "
           fi
           branch_coverage=$(cat ${summary_path} | grep "Branch coverage" | cut -d' ' -f3 | tr -d '%')
-          if python3 -c "exit(0 if float('$branch_coverage') < 60 else 1)"; then
+          if "$UT_PYTHON" -c "exit(0 if float('$branch_coverage') < 60 else 1)"; then
             echo "[ERROR] Code branch coverage is lower than 60.0%, current coverage is ${branch_coverage}%. "
             exit 1
           else
@@ -101,43 +116,38 @@ jobs:
             echo "[INFO] All prefix cache test case passed. "
           fi
           pc_total_coverage=$(cat ${pc_summary_path} | grep "Total coverage" | cut -d' ' -f3 | tr -d '%')
-          if python3 -c "exit(0 if float('$pc_total_coverage') < 80 else 1)"; then
+          if "$UT_PYTHON" -c "exit(0 if float('$pc_total_coverage') < 80 else 1)"; then
             echo "[ERROR] Prefix cache code total coverage is lower than 80.0%, current coverage is ${pc_total_coverage}%. "
             exit 1
           else
             echo "[INFO] Prefix cache code total coverage is higher than 80.0%, current coverage is ${pc_total_coverage}%. "
           fi
           pc_line_coverage=$(cat ${pc_summary_path} | grep "Line coverage" | cut -d' ' -f3 | tr -d '%')
-          if python3 -c "exit(0 if float('$pc_line_coverage') < 80 else 1)"; then
+          if "$UT_PYTHON" -c "exit(0 if float('$pc_line_coverage') < 80 else 1)"; then
             echo "[ERROR] Prefix cache code line coverage is lower than 80.0%, current coverage is ${pc_line_coverage}%. "
             exit 1
           else
             echo "[INFO] Prefix cache code line coverage is higher than 80.0%, current coverage is ${pc_line_coverage}%. "
           fi
           pc_branch_coverage=$(cat ${pc_summary_path} | grep "Branch coverage" | cut -d' ' -f3 | tr -d '%')
-          if python3 -c "exit(0 if float('$pc_branch_coverage') < 60 else 1)"; then
+          if "$UT_PYTHON" -c "exit(0 if float('$pc_branch_coverage') < 60 else 1)"; then
             echo "[ERROR] Prefix cache code branch coverage is lower than 60.0%, current coverage is ${pc_branch_coverage}%. "
             exit 1
           else
             echo "[INFO] Prefix cache code branch coverage is higher than 60.0%, current coverage is ${pc_branch_coverage}%. "
           fi
-      - name:  Uninstall benchmark
+      - name: Remove isolated UT environment
         if: always()
+        shell: bash
         run: |
-          pip3 uninstall ais_bench_benchmark -y
-          if [ $? -ne 0 ]; then
-            echo "[ERROR] Uninstall benchmark failed. "
+          set -euo pipefail
+          venv_dir="$(realpath -m -- "$UT_VENV")"
+          expected="$(realpath -- "$RUNNER_TEMP")/aisbench-ut-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          if [[ "$venv_dir" != "$expected" || "$venv_dir" == "$(realpath -- "$RUNNER_TEMP")" ]]; then
+            echo "[ERROR] Refusing to clean an unexpected UT environment: $venv_dir"
             exit 1
-          else
-            echo "[INFO] Uninstall benchmark success. "
           fi
-          pip3 uninstall ais-bench-prefix-cache -y
-          if [ $? -ne 0 ]; then
-            echo "[ERROR] Uninstall prefix cache plugin failed. "
-            exit 1
-          else
-            echo "[INFO] Uninstall prefix cache plugin success. "
-          fi
+          rm -rf -- "$venv_dir"
 
 
   skill_unit_tests:

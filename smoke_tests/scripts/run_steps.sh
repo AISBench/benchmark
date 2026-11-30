@@ -143,8 +143,12 @@ fi
 # Keep dependency setup persistent across RunWorkspace instances. Override the
 # interpreter with AISBENCH_SMOKE_PYTHON, or force via AISBENCH_SMOKE_FORCE_INSTALL=1.
 REPO_PATH=$(realpath "${PROJECT_PATH}/..")
-export AISBENCH_SMOKE_PYTHON="${AISBENCH_SMOKE_PYTHON:-python3}"
+if [ -z "${AISBENCH_SMOKE_PYTHON:-}" ]; then
+    # Never install the smoke stack into the runner/developer's shared Python.
+    AISBENCH_SMOKE_PYTHON=$(python3 "$SCRIPTS_PATH/prepare_env.py" --repo "$REPO_PATH" --venv-python) || exit $ret_failed
+fi
 AISBENCH_SMOKE_PYTHON=$("$AISBENCH_SMOKE_PYTHON" -c 'import os, sys; print(os.path.abspath(sys.executable))') || exit $ret_failed
+export AISBENCH_SMOKE_PYTHON
 export PATH="${AISBENCH_SMOKE_PYTHON%/*}:$PATH"
 "$AISBENCH_SMOKE_PYTHON" "$SCRIPTS_PATH/prepare_env.py" --repo "$REPO_PATH" || exit $ret_failed
 if [ -z "${AISBENCH_SMOKE_HISTORY_PATH:-}" ]; then

@@ -13,6 +13,7 @@ external pip/conda changes must not run concurrently with smoke setup.
 
 import argparse
 import ast
+import configparser
 from contextlib import contextmanager
 import errno
 import hashlib
@@ -35,7 +36,9 @@ REQUIREMENTS = (
     'requirements/runtime.txt', 'requirements/extra.txt',
     'requirements/datasets/bfcl_dependencies.txt',
     'tools/infer_serve_simulator/requirements.txt',
+    'requirements/smoke-constraints.txt',
 )
+STAMP_SCHEMA = 2
 METADATA_INPUTS = (
     'setup.py', 'setup.cfg', 'pyproject.toml', 'MANIFEST.in',
     'README.md', 'ais_bench/benchmark/__init__.py',
@@ -86,15 +89,23 @@ def cache_path(repo, identity):
     return cache_root(repo) / (cache_scope(repo, identity) + '.json')
 
 
-def input_fingerprint(repo):
-    """Hash setup inputs and recursive pip -r/-c includes, not git HEAD/source."""
-    # External requirements may refer to mutable remote/local inputs outside the
-    # repo. Be conservative rather than ignoring constraints on a warm run.
-    if any(os.environ.get(key) for key in (
-            'PIP_CONSTRAINT', 'PIP_BUILD_CONSTRAINT', 'PIP_REQUIREMENT', 'PIP_CONFIG_FILE')):
-        raise ValueError('external pip requirements/configuration; cache bypassed')
-    files = {'pip_environment': digest({key: value for key, value in os.environ.items()
-                                        if key.startswith('PIP_')})}
+def require_isolated_environment():
+    """Never install the smoke stack into a global or system-site environment."""
+    if sys.prefix == sys.base_prefix:
+        raise ValueError('smoke setup requires a dedicated venv; run run_steps.sh to create one, '
+                         'or set AISBENCH_SMOKE_PYTHON to an isolated venv Python')
+    config = Path(sys.prefix) / 'pyvenv.cfg'
+    try:
+        isolated = re.search(r'(?im)^include-system-site-packages\s*=\s*false\s*$',
+                             config.read_text(encoding='utf-8'))
+    except OSError:
+        isolated = None
+    if not isolated:
+        raise ValueError('smoke venv must set include-system-site-packages = false')
+    reject_install_redirection()
+
+
+def pip_configuration_paths():
     home = Path.home()
     config_dirs = os.environ.get('XDG_CONFIG_DIRS', '/etc/xdg').split(os.pathsep)
     configs = [Path(directory) / 'pip/pip.conf' for directory in config_dirs if directory]
@@ -104,7 +115,64 @@ def input_fingerprint(repo):
     for variable in ('APPDATA', 'PROGRAMDATA'):
         if os.environ.get(variable):
             configs.append(Path(os.environ[variable]) / 'pip/pip.ini')
-    for config in configs:
+    external = os.environ.get('PIP_CONFIG_FILE')
+    if external:
+        if Path(external).resolve() == Path(os.devnull).resolve():
+            return []  # pip documents this value as disabling all configuration files.
+        configs.append(Path(external))
+    return configs
+
+
+def reject_install_redirection():
+    """A venv is not isolation if pip is told to install into another prefix."""
+    redirect = {'target', 'prefix', 'root', 'python'}
+    for option in (*sorted(redirect), 'user'):
+        name = 'PIP_' + option.upper()
+        value = os.environ.get(name, '').strip()
+        if value and (option != 'user' or value.lower() not in ('0', 'false', 'no', 'off')):
+            raise ValueError('pip installation redirection is not supported: ' + name)
+    for path in pip_configuration_paths():
+        if not path.is_file():
+            continue
+        config = configparser.RawConfigParser()
+        try:
+            config.read_string(path.read_text(encoding='utf-8'))
+        except (OSError, UnicodeError, configparser.Error) as error:
+            raise ValueError('cannot validate pip configuration before installation') from error
+        for section in config.sections():
+            if section.lower() not in ('global', 'install'):
+                continue
+            for option, value in config.items(section):
+                if (option in redirect and value.strip()) or (
+                        option == 'user' and value.strip().lower() not in ('', '0', 'false', 'no', 'off')):
+                    raise ValueError('pip installation redirection in configuration: ' + option)
+
+
+def ensure_venv(repo):
+    """Reuse a persistent, checkout-external venv scoped to the bootstrap Python."""
+    identity = environment_identity()
+    target = cache_root(repo).parent / 'environments' / cache_scope(repo, identity)
+    if target.resolve().is_relative_to(Path(repo).resolve()):
+        raise ValueError('smoke venv must be outside the repository: ' + str(target))
+    python = target / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+    with environment_lock(identity):
+        if not target.exists():
+            subprocess.check_call([sys.executable, '-m', 'venv', str(target)], stdout=sys.stderr)
+        if not python.is_file() or not (target / 'pyvenv.cfg').is_file():
+            raise ValueError('incomplete smoke venv at {}; repair or remove it before retrying'.format(target))
+    return python
+
+
+def input_fingerprint(repo):
+    """Hash setup inputs and recursive pip -r/-c includes, not git HEAD/source."""
+    # External requirements may refer to mutable remote/local inputs outside the
+    # repo. Be conservative rather than ignoring constraints on a warm run.
+    if any(os.environ.get(key) for key in (
+            'PIP_CONSTRAINT', 'PIP_BUILD_CONSTRAINT', 'PIP_REQUIREMENT', 'PIP_CONFIG_FILE')):
+        raise ValueError('external pip requirements/configuration; cache bypassed')
+    files = {'pip_environment': digest({key: value for key, value in os.environ.items()
+                                        if key.startswith('PIP_')})}
+    for config in pip_configuration_paths():
         if config.is_file():
             data = config.read_bytes()
             if re.search(rb'(?im)^\s*(?:build-constraint|constraint|requirement)\s*=', data):
@@ -245,13 +313,14 @@ def install(repo):
         ['-r', 'smoke_tests/requirements.txt'],
         ['-e', '.', '--use-pep517'],
         ['-r', 'requirements/extra.txt'],
-        ['-r', 'requirements/datasets/bfcl_dependencies.txt', '--no-deps'],
+        ['-r', 'requirements/datasets/bfcl_dependencies.txt'],
         ['-r', 'tools/infer_serve_simulator/requirements.txt'],
     )
     for index, args in enumerate(stages, 1):
         started = time.monotonic()
         print('[dependencies] stage {}/5: {}'.format(index, ' '.join(args)), flush=True)
-        subprocess.check_call([sys.executable, '-m', 'pip', 'install', *args], cwd=repo)
+        subprocess.check_call([sys.executable, '-m', 'pip', 'install', *args,
+                               '-c', 'requirements/smoke-constraints.txt'], cwd=repo)
         print('[dependencies] stage {} finished in {:.2f}s'.format(
             index, time.monotonic() - started), flush=True)
 
@@ -275,6 +344,7 @@ def write_stamp(path, stamp):
 def prepare(repo, force=False):
     started = time.monotonic()
     try:
+        require_isolated_environment()
         repo = Path(repo).resolve()
         identity = environment_identity()
         path = cache_path(repo, identity)
@@ -293,7 +363,7 @@ def prepare(repo, force=False):
             except (OSError, ValueError):
                 stamp = None
             state = installed_state(repo)
-            expected = {'schema': 1, 'inputs': fingerprint, 'installed': state}
+            expected = {'schema': STAMP_SCHEMA, 'inputs': fingerprint, 'installed': state}
             if not force and fingerprint and state and stamp == expected:
                 print('[dependencies] cache hit: setup inputs and installed metadata match; '
                       'skipping all five pip stages', flush=True)
@@ -306,7 +376,7 @@ def prepare(repo, force=False):
                 reason = 'installed metadata incomplete or editable install unverified'
             elif stamp is None:
                 reason = 'no readable successful stamp'
-            elif not isinstance(stamp, dict) or stamp.get('schema') != 1:
+            elif not isinstance(stamp, dict) or stamp.get('schema') != STAMP_SCHEMA:
                 reason = 'unsupported stamp schema'
             elif stamp.get('inputs') != fingerprint:
                 reason = 'setup inputs changed'
@@ -319,9 +389,13 @@ def prepare(repo, force=False):
             print('[dependencies] cache miss: ' + reason + '; installing all five pip stages',
                   flush=True)
             install(repo)
+            # A successful pip install can still leave incompatible distributions.
+            # Only certify metadata after the whole isolated environment is valid.
+            print('[dependencies] validating installed dependencies: pip check', flush=True)
+            subprocess.check_call([sys.executable, '-m', 'pip', 'check'], cwd=repo)
             state = installed_state(repo)
             if fingerprint and state and input_fingerprint(repo) == fingerprint:
-                write_stamp(path, {'schema': 1, 'inputs': fingerprint, 'installed': state})
+                write_stamp(path, {'schema': STAMP_SCHEMA, 'inputs': fingerprint, 'installed': state})
             else:
                 print('[dependencies] no stamp: inputs changed or metadata incomplete', flush=True)
             return False
@@ -334,11 +408,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo', type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument('--force', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--venv-python', action='store_true',
+                      help='create/reuse the dedicated smoke venv and print its Python path')
+    mode.add_argument('--check-venv', action='store_true',
+                      help='verify installation isolation without installing or caching')
     args = parser.parse_args()
     force = args.force or os.environ.get('AISBENCH_SMOKE_FORCE_INSTALL', '').lower() in (
         '1', 'true', 'yes', 'on')
     try:
-        prepare(args.repo, force)
+        if args.venv_python:
+            print(ensure_venv(args.repo))
+        elif args.check_venv:
+            require_isolated_environment()
+        else:
+            prepare(args.repo, force)
     except (OSError, ValueError, SyntaxError, subprocess.CalledProcessError) as error:
         print('[dependencies] setup failed: ' + str(error), file=sys.stderr)
         return 1
