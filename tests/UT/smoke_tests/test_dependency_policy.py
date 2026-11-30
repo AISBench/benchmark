@@ -93,12 +93,15 @@ class DependencyPolicyTest(unittest.TestCase):
         self.assertNotIn('--no-deps', bfcl)
 
     def test_ut_installs_and_tests_share_one_isolated_python_and_constraints(self):
-        self.assertIn('runner.temp', JOB['env']['UT_VENV'])
-        self.assertIn('github.run_id', JOB['env']['UT_VENV'])
-        self.assertIn('github.run_attempt', JOB['env']['UT_VENV'])
-        self.assertTrue(JOB['env']['UT_PYTHON'].endswith('/bin/python'))
+        # runner context is unavailable in jobs.<job_id>.env, only at step execution.
+        for value in JOB['env'].values():
+            self.assertNotIn('runner.', value)
         self.assertIn(CONSTRAINTS, JOB['env']['PIP_CONSTRAINT'])
         create = STEPS['Create isolated UT environment']['run']
+        self.assertIn('$RUNNER_TEMP/aisbench-ut-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}', create)
+        self.assertIn('UT_PYTHON="$UT_VENV/bin/python"', create)
+        self.assertIn('echo "UT_VENV=$UT_VENV" >> "$GITHUB_ENV"', create)
+        self.assertIn('echo "UT_PYTHON=$UT_PYTHON" >> "$GITHUB_ENV"', create)
         self.assertIn('python3 -m venv "$UT_VENV"', create)
         self.assertIn('echo "$UT_VENV/bin" >> "$GITHUB_PATH"', create)
         self.assertIn('"$UT_PYTHON" smoke_tests/scripts/prepare_env.py --check-venv', create)
@@ -127,6 +130,46 @@ class DependencyPolicyTest(unittest.TestCase):
         self.assertNotIn('uninstall', cleanup['run'])
         self.assertIn('realpath', cleanup['run'])
         self.assertIn('"$venv_dir" != "$expected"', cleanup['run'])
+
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'requires POSIX Bash')
+    def test_ut_bootstrap_exports_runtime_paths_before_installation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bin_dir = root / 'bin'
+            bin_dir.mkdir()
+            fake_python = root / 'venv-python'
+            fake_python.write_text('#!/bin/sh\nprintf "%s\\n" "$*" > "$CHECK_LOG"\n', encoding='utf-8')
+            fake_python.chmod(0o755)
+            bootstrap = bin_dir / 'python3'
+            bootstrap.write_text('#!/bin/sh\n[ "$1" = "-m" ] && [ "$2" = "venv" ] || exit 99\n'
+                                 'mkdir -p "$3/bin"\ncp "$FAKE_PYTHON" "$3/bin/python"\n', encoding='utf-8')
+            bootstrap.chmod(0o755)
+            exported = root / 'github-env'
+            paths = root / 'github-path'
+            check_log = root / 'check-log'
+            result = subprocess.run(['bash', '-e', '-c', STEPS['Create isolated UT environment']['run']],
+                                    capture_output=True, text=True, timeout=10,
+                                    env=dict(os.environ, RUNNER_TEMP=str(root), GITHUB_RUN_ID='101',
+                                             GITHUB_RUN_ATTEMPT='2', GITHUB_ENV=str(exported),
+                                             GITHUB_PATH=str(paths), FAKE_PYTHON=str(fake_python),
+                                             CHECK_LOG=str(check_log),
+                                             PATH=str(bin_dir) + os.pathsep + os.environ['PATH']))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            venv = root / 'aisbench-ut-101-2'
+            self.assertEqual(exported.read_text().splitlines(),
+                             ['UT_VENV=' + str(venv), 'UT_PYTHON=' + str(venv / 'bin/python')])
+            self.assertEqual(paths.read_text().strip(), str(venv / 'bin'))
+            self.assertEqual(check_log.read_text().strip(), 'smoke_tests/scripts/prepare_env.py --check-venv')
+
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'requires POSIX Bash')
+    def test_cleanup_is_safe_when_creation_was_skipped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environment = dict(os.environ, RUNNER_TEMP=directory, GITHUB_RUN_ID='101', GITHUB_RUN_ATTEMPT='2')
+            environment.pop('UT_VENV', None)
+            result = subprocess.run(['bash', '-e', '-c', STEPS['Remove isolated UT environment']['run']],
+                                    capture_output=True, text=True, env=environment, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(Path(directory).is_dir())
 
     @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'requires POSIX Bash')
     def test_failed_pip_check_prevents_ut_execution(self):

@@ -28,14 +28,17 @@ jobs:
     runs-on: [self-hosted, Linux, run]
     timeout-minutes: 20
     env:
-      UT_VENV: ${{ runner.temp }}/aisbench-ut-${{ github.run_id }}-${{ github.run_attempt }}
-      UT_PYTHON: ${{ runner.temp }}/aisbench-ut-${{ github.run_id }}-${{ github.run_attempt }}/bin/python
       PIP_CONSTRAINT: ${{ github.workspace }}/requirements/smoke-constraints.txt
     steps:
       - name: Checkout code
         uses: actions/checkout@v2
       - name: Create isolated UT environment
         run: |
+          set -euo pipefail
+          UT_VENV="$RUNNER_TEMP/aisbench-ut-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          UT_PYTHON="$UT_VENV/bin/python"
+          echo "UT_VENV=$UT_VENV" >> "$GITHUB_ENV"
+          echo "UT_PYTHON=$UT_PYTHON" >> "$GITHUB_ENV"
           python3 -m venv "$UT_VENV"
           echo "$UT_VENV/bin" >> "$GITHUB_PATH"
           "$UT_PYTHON" smoke_tests/scripts/prepare_env.py --check-venv
@@ -141,8 +144,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          venv_dir="$(realpath -m -- "$UT_VENV")"
           expected="$(realpath -- "$RUNNER_TEMP")/aisbench-ut-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          venv_dir="$(realpath -m -- "${UT_VENV:-$expected}")"
           if [[ "$venv_dir" != "$expected" || "$venv_dir" == "$(realpath -- "$RUNNER_TEMP")" ]]; then
             echo "[ERROR] Refusing to clean an unexpected UT environment: $venv_dir"
             exit 1
