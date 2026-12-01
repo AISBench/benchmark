@@ -1,0 +1,322 @@
+import json
+import urllib
+from typing import Dict, Optional, Union
+
+from ais_bench.benchmark.models import APITemplateParser, BaseAPIModel
+from ais_bench.benchmark.models.output import Output, RequestOutput
+from ais_bench.benchmark.registry import MODELS
+from ais_bench.benchmark.utils.logging.error_codes import MODEL_CODES
+from ais_bench.benchmark.utils.logging.exceptions import AISBenchValueError
+from ais_bench.benchmark.utils.prompt import PromptList
+
+PromptType = Union[PromptList, str]
+
+# Role mapping for converting internal role names to Responses API role names.
+# Responses API uses the same role vocabulary as Chat Completions.
+ROLE_MAP = {
+    "HUMAN": "user",
+    "BOT": "assistant",
+    "SYSTEM": "system",
+    "TOOL": "tool",
+}
+
+# The only SSE event that carries generated text. TTFT / ITL are measured on it.
+EVENT_TEXT_DELTA = "response.output_text.delta"
+# Terminal events of a stream. ``completed`` and ``incomplete`` (e.g. ``max_output_tokens`` or
+# ``content_filter`` reached, same as ``finish_reason`` of Chat Completions) are normal ends
+# of a request, while ``failed`` and ``error`` mark it as failed.
+EVENT_COMPLETED = "response.completed"
+EVENT_INCOMPLETE = "response.incomplete"
+EVENT_FAILED = "response.failed"
+EVENT_ERROR = "error"
+TERMINAL_EVENTS = (EVENT_COMPLETED, EVENT_INCOMPLETE, EVENT_FAILED, EVENT_ERROR)
+
+
+@MODELS.register_module()
+class VLLMResponsesAPI(BaseAPIModel):
+    """Model wrapper around the OpenAI Responses API (``/v1/responses``).
+
+    The request body, the non-streaming response schema and the SSE event
+    protocol all differ from Chat Completions, so this class implements its own
+    (de)serialisation while reusing the base class for retry, session and
+    concurrency handling.
+
+    Args:
+        path (str, optional): Model path or identifier for the specific API model. Defaults to empty string.
+        model (str, optional): Name of the model to use for inference. If not provided, will be auto-detected from service. Defaults to empty string.
+        stream (bool, optional): Whether to enable streaming output. Defaults to False.
+        max_out_len (int, optional): Maximum output length, controlling the maximum number of tokens for generated text. Defaults to 4096.
+        retry (int, optional): Number of retry attempts when request fails. Defaults to 2.
+        api_key (str, optional): API key for the API service. Defaults to empty string.
+        host_ip (str, optional): Host IP address of the API service. Defaults to "localhost".
+        host_port (int, optional): Port number of the API service. Defaults to 8080.
+        url (str, optional): Complete URL address of the API service. Defaults to empty string.
+        trust_remote_code (bool, optional): Whether to trust remote code when loading tokenizer. Defaults to False.
+        generation_kwargs (Dict, optional): Generation parameters configuration, additional parameters passed to the API service. Defaults to None.
+        meta_template (Dict, optional): Meta template configuration for the model, used to define conversation format and roles. Defaults to None.
+        enable_ssl (bool, optional): Whether to enable SSL connection. Defaults to False.
+        verbose (bool, optional): Whether to enable verbose logging output. Defaults to False.
+    """
+
+    is_api: bool = True
+    is_chat_api: bool = True
+
+    def __init__(
+        self,
+        path: str = "",
+        model: str = "",
+        stream: bool = False,
+        max_out_len: int = 4096,
+        retry: int = 2,
+        api_key: str = "",
+        host_ip: str = "localhost",
+        host_port: int = 8080,
+        url: str = "",
+        trust_remote_code: bool = False,
+        generation_kwargs: Optional[Dict] = None,
+        meta_template: Optional[Dict] = None,
+        enable_ssl: bool = False,
+        verbose: bool = False,
+    ):
+        super().__init__(
+            path=path,
+            stream=stream,
+            max_out_len=max_out_len,
+            retry=retry,
+            api_key=api_key,
+            host_ip=host_ip,
+            host_port=host_port,
+            url=url,
+            generation_kwargs=generation_kwargs,
+            meta_template=meta_template,
+            enable_ssl=enable_ssl,
+            verbose=verbose,
+        )
+        if api_key:
+            self.headers["Authorization"] = f"Bearer {api_key}"
+            self.logger.info("API key is set")
+        self.meta_template = (
+            dict(
+                round=[
+                    dict(role="HUMAN", api_role="HUMAN"),
+                    dict(role="BOT", api_role="BOT", generate=True),
+                ],
+                reserved_roles=[dict(role="SYSTEM", api_role="SYSTEM")],
+            )
+            if not meta_template
+            else meta_template
+        )
+        self.model = model if model else self._get_service_model_path()
+        self.url = self._get_url()
+        self.template_parser = APITemplateParser(self.meta_template)
+        self.session = None
+
+    def _get_url(self) -> str:
+        endpoint = "v1/responses"
+        url = urllib.parse.urljoin(self.base_url, endpoint)
+        self.logger.debug(f"Request url: {url}")
+        return url
+
+    @staticmethod
+    def _build_input(input: PromptType) -> list:
+        """Convert a prompt into the Responses API ``input`` list.
+
+        A plain string becomes a single user message. A ``PromptList`` keeps
+        its roles (mapped via ``ROLE_MAP``); extra keys on each item are
+        preserved so callers can pass Responses-specific fields.
+
+        The Responses API message schema uses ``content`` for the text and
+        accepts ``role`` values ``user`` / ``assistant`` / ``system`` / ``developer``.
+        """
+        if isinstance(input, str):
+            return [{"role": "user", "content": input}]
+        messages = []
+        for item in input:
+            role = ROLE_MAP.get(item.get("role", ""), item.get("role", ""))
+            msg = {"role": role, "content": item["prompt"]}
+            for key, value in item.items():
+                if key not in ["role", "prompt"]:
+                    msg[key] = value
+            messages.append(msg)
+        return messages
+
+    async def get_request_body(self, input: PromptType, max_out_len: int, output: RequestOutput, **args):
+        if max_out_len <= 0:
+            return ""
+        messages = self._build_input(input)
+        output.input = messages
+        generation_kwargs = self.generation_kwargs.copy()
+        generation_kwargs.update({"max_output_tokens": max_out_len})
+        generation_kwargs.update({"model": self.model})
+        # ``usage`` is always carried by the terminal event, so unlike Chat
+        # Completions no ``stream_options`` has to be sent.
+        return dict(stream=self.stream, input=messages) | generation_kwargs
+
+    async def _parse_usage(self, json_content: dict, output: Output):
+        usage = json_content.get("usage")
+        if usage:
+            output.input_tokens = usage.get("input_tokens", 0)
+            output.output_tokens = usage.get("output_tokens", 0)
+
+    async def _parse_output_text(self, json_content: dict, output: Output):
+        """Extract generated text from a non-streaming ``output`` array.
+
+        Only ``output_text`` content parts of ``message`` items contribute, so
+        reasoning items and function-call items are never mistaken for text.
+        """
+        for item in json_content.get("output", []):
+            if item.get("type") != "message":
+                continue
+            for part in item.get("content", []):
+                if part.get("type") == "output_text" and part.get("text"):
+                    output.content += part["text"]
+
+    async def parse_text_response(self, json_content, output):
+        await self._parse_output_text(json_content, output)
+        await self._parse_usage(json_content, output)
+        output.update_extra_details_data_from_text_response(json_content)
+        self.logger.debug(f"Output content: {output.content}")
+
+    async def parse_stream_response(self, json_content, output):
+        """Parse one SSE ``data:`` payload of the Responses API.
+
+        Returns True only for ``response.output_text.delta`` events carrying
+        text. ``stream_infer`` records a time point for those events (and for
+        the terminal one), so TTFT is measured on real text rather than on the
+        first SSE event, which is always ``response.created``.
+        """
+        event_type = json_content.get("type", "")
+        response = json_content.get("response", {})
+        if event_type == EVENT_TEXT_DELTA:
+            delta = json_content.get("delta", "")
+            if delta:
+                output.content += delta
+                return True
+        elif event_type in (EVENT_COMPLETED, EVENT_INCOMPLETE):
+            await self._parse_usage(response, output)
+        elif event_type == EVENT_FAILED:
+            await self._parse_usage(response, output)
+            output.error_info = self._describe_error(f"stream ended with '{EVENT_FAILED}'", response)
+        elif event_type == EVENT_ERROR:
+            output.error_info = self._describe_error("error event", json_content)
+        return False
+
+    @staticmethod
+    def _sse_data(frame: bytes) -> Optional[str]:
+        """Join the ``data:`` lines of one SSE frame, or None if it has none.
+
+        ``iter_lines`` yields blank-line-delimited frames. Besides ``data:`` the
+        Responses API sends ``event:`` lines, either in the same frame as the
+        payload (OpenAI) or as a frame of their own (vLLM), so ``data:`` cannot
+        simply be stripped from the whole frame.
+        """
+        data = []
+        for line in frame.decode("utf-8").splitlines():
+            line = line.strip()
+            if line.startswith("data:"):
+                data.append(line[len("data:") :].strip())
+        return "\n".join(data) if data else None
+
+    @staticmethod
+    def _describe_error(where: str, payload: dict) -> str:
+        """Build ``error_info`` for a failed response or an ``error`` event.
+
+        ``payload`` is either the ``response`` object of ``response.failed``
+        (error nested under ``error``) or the ``error`` event itself (``code`` /
+        ``message`` are top level fields).
+        """
+        error = payload.get("error") or payload
+        if isinstance(error, dict):
+            fields = [f"{key}={error[key]}" for key in ("code", "message", "param") if error.get(key) is not None]
+            error = ", ".join(fields) or "no error details"
+        return f"Responses API {where}: {error}"
+
+    async def stream_infer(self, request_body: dict, output: Output):
+        """Streaming request against ``/v1/responses``.
+
+        Differences from ``BaseAPIModel.stream_infer`` (Chat Completions):
+
+        1. Time points are recorded on ``response.output_text.delta`` events
+           and on the terminal event only, so TTFT reflects the first *text*
+           token rather than the first SSE event (always ``response.created``)
+           and latency ends when the response is actually finished.
+        2. The stream ends on a terminal event (see ``TERMINAL_EVENTS``)
+           instead of ``data: [DONE]``, and it must be received for the request
+           to succeed; ``response.failed`` / ``error`` are failures.
+        """
+        await output.record_time_point()
+        terminal_event = None
+        async with self.session.post(url=self.url, json=request_body, headers=self.headers) as response:
+            if response.status != 200:
+                output.error_info = response.reason
+                output.success = False
+                return
+            async for frame in self.iter_lines(response.content):
+                payload = self._sse_data(frame)
+                if not payload:
+                    continue
+                if payload == "[DONE]":
+                    break
+                try:
+                    data = json.loads(payload)
+                except json.JSONDecodeError:
+                    output.success = False
+                    output.error_info = (
+                        f"Unexpected response format: {frame}. Please check if server is working correctly."
+                    )
+                    raise AISBenchValueError(
+                        MODEL_CODES.PARSE_TEXT_RSP_INVALID_FORMAT,
+                        "Unexpected response format. Please check 'error_info' in ***_failed.jsonl for more information.",
+                    )
+                is_text = await self.parse_stream_response(data, output)
+                self._accumulate_response_anomaly_payload(data, output)
+                event_type = data.get("type")
+                if is_text or event_type in TERMINAL_EVENTS:
+                    await output.record_time_point()
+                if event_type in TERMINAL_EVENTS:
+                    terminal_event = event_type
+                    break
+        if terminal_event in (EVENT_COMPLETED, EVENT_INCOMPLETE):
+            output.success = True
+        else:
+            output.success = False
+            output.error_info = output.error_info or (
+                "Responses API stream closed before a terminal event "
+                "(response.completed / response.failed / response.incomplete)."
+            )
+
+    async def text_infer(self, request_body, output: Output):
+        """Non-streaming request against ``/v1/responses``.
+
+        Same as the base class, but a non-200 HTTP status or a response whose
+        ``status`` is ``failed`` is recorded as a failure instead of silently
+        succeeding. ``incomplete`` (e.g. ``max_output_tokens`` reached) is a
+        normal end of the request.
+        """
+        await output.record_time_point()
+        async with self.session.post(url=self.url, json=request_body, headers=self.headers) as response:
+            if response.status != 200:
+                output.error_info = response.reason
+                output.success = False
+                return
+            raw_data = await response.text()
+            await output.record_time_point()
+            try:
+                data = json.loads(raw_data)
+            except json.JSONDecodeError:
+                output.success = False
+                output.error_info = (
+                    f"Unexpected response format: {raw_data}. Please check if server is working correctly."
+                )
+                raise AISBenchValueError(
+                    MODEL_CODES.PARSE_TEXT_RSP_INVALID_FORMAT,
+                    "Unexpected response format. Please check ***_details.jsonl for more information.",
+                )
+            await self.parse_text_response(data, output)
+            self._record_response_anomaly_payload(data, output)
+            status = data.get("status")
+            if data.get("error") or status == "failed":
+                output.success = False
+                output.error_info = self._describe_error(f"returned status '{status}'", data)
+            else:
+                output.success = True
