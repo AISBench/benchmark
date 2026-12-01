@@ -1,5 +1,3 @@
-xlwt
-tqdm
-psutil
+-r ../requirements/smoke-shared.txt
 wcwidth
 cryptography
