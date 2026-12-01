@@ -75,6 +75,8 @@ LPT 历史默认也保存在该持久目录，并按 fast/full 模式隔离；�
 缺失、未完成或失败的结果不会再被 `Final Check` 当成通过。
 日志仍完整分块汇总，rank 组无额外 3 秒冷却。
 POSIX 组清理不保证覆盖自行 `setsid` 脱离的后代；Windows 不保证 Job Object 级递归清理。
+模拟服务入口要求 POSIX `waitid/WNOWAIT`，使用私有控制管道与独立进程组；启动失败和退出只清理本次服务，
+不会按端口查找并终止其他服务。Supervisor 保留子进程身份直到组清理结束；外部强杀 supervisor 本身不保证清理。
 
 Case names/default concurrency are retained, **not identical data coverage in fast mode**. Eleven ordinary
 OpenAI-compatible performance-chain configs opt into short responses/delays; four dataset configs reduce
@@ -95,6 +97,8 @@ before installation. All stages use the same smoke constraints and resolve BFCL 
 A successful `pip check` is required before writing a stamp; old unvalidated stamps are invalidated.
 The check validates installed distribution dependencies, not every historical requirements-file pin.
 UT CI also uses a per-job venv instead of changing the runner's shared packages.
+The POSIX simulator supervisor uses a private shutdown pipe and process group; cleanup never kills by port.
+It retains the child identity until group cleanup finishes; force-killing the supervisor itself is not covered.
 The first migrated run is cold; a second run on the same runner/environment should report a cache hit
 unless inputs/installed metadata changed. Lock wait is bounded (120 seconds by default).
 CI prints per-case wall times including cleanup, a 30-second unfinished-task heartbeat, and the slowest ten;

@@ -262,10 +262,11 @@ fi
 # ====== 虚拟服务化管理逻辑 ======
 echo -e "Starting virtual service simulator..."
 cd ${REPO_PATH}/tools/infer_serve_simulator
-# 后台启动服务（记录PID）
-nohup bash launch_service.sh &> launch_service.log &
-VIRTUAL_SERVICE_PID=$!
-SERVICE_STATUS=0  # Own the starting service too, so failed readiness is cleaned up.
+# Shutdown uses a private control pipe, never arbitrary port occupants or reused PIDs.
+if ! start_service bash launch_service.sh; then
+    echo "[ERROR] 无法启动本次服务 supervisor"
+    exit $ret_failed
+fi
 echo -e "Virtual service PID: $VIRTUAL_SERVICE_PID"
 
 export AISBENCH_SMOKE_SERVICE_PORT=$current_port

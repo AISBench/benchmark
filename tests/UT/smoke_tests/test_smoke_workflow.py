@@ -1,4 +1,5 @@
 """Execute only local workflow result-check snippets, never a smoke install."""
+import fnmatch
 import importlib.util
 import os
 from pathlib import Path
@@ -85,7 +86,32 @@ class SmokeWorkflowTest(unittest.TestCase):
             self.assertIn(name, paths)
         ut = yaml.safe_load((ROOT / '.github/workflows/run-ut-on-pr-py.yml').read_text(encoding='utf-8'))
         ut_triggers = ut.get('on', ut.get(True))
-        self.assertIn('smoke_tests/scripts/prepare_env.py', ut_triggers['pull_request']['paths'])
+        ut_paths = ut_triggers['pull_request']['paths']
+        self.assertIn('smoke_tests/**', ut_paths)
+        self.assertIn('tools/infer_serve_simulator/**', ut_paths)
+        # Representative single-file changes for these positive directory globs;
+        # fnmatch is sufficient here, not a complete GitHub paths implementation.
+        changed_files = (
+            'smoke_tests/requirements.txt',
+            'smoke_tests/scripts/prepare_env.py',
+            'smoke_tests/framework/run.py',
+            'smoke_tests/framework/run_test_case.py',
+            'smoke_tests/scripts/run_steps.sh',
+            'smoke_tests/test-case/run_server_performance/diff_dataset_kinds/performance_gsm8k/'
+            'ais_bench_configs/models/vllm_api/performance_gsm8k.py',
+            'smoke_tests/test-case/run_server_performance/diff_dataset_kinds/performance_gsm8k/'
+            'ais_bench_configs/datasets/gsm8k/performance_gsm8k.py',
+            'tools/infer_serve_simulator/requirements.txt',
+            'tools/infer_serve_simulator/api/openai_api.py',
+            'tools/infer_serve_simulator/flask_service.py',
+            'tools/infer_serve_simulator/launch_service.sh',
+        )
+        for changed_file in changed_files:
+            with self.subTest(changed_file=changed_file):
+                self.assertTrue(any(fnmatch.fnmatchcase(changed_file, pattern) for pattern in ut_paths))
+        for unrelated_file in ('docs/README.md', 'tools/unrelated.py', 'smoke_tests_other/run.py'):
+            with self.subTest(unrelated_file=unrelated_file):
+                self.assertFalse(any(fnmatch.fnmatchcase(unrelated_file, pattern) for pattern in ut_paths))
 
     def test_scheduled_smoke_forces_full_workload_before_execution(self):
         step = STEPS['Force full workload for scheduled smoke']

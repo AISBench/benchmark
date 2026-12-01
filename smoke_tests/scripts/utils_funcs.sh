@@ -353,6 +353,21 @@ find_available_port() {
 # 服务清理全局状态
 declare -g SERVICE_STATUS=-1
 declare -g SERVICE_STOPPED_CHECK=false
+declare -g VIRTUAL_SERVICE_CONTROL_FD=''
+
+# The private pipe is the shutdown capability; a PID or listening port is not.
+start_service() {
+    coproc SMOKE_SERVICE {
+        exec "$AISBENCH_SMOKE_PYTHON" "$SCRIPTS_PATH/service_process.py" --control-stdin "$@"
+    } > launch_service.log 2>&1
+    VIRTUAL_SERVICE_PID=${SMOKE_SERVICE_PID:-}
+    local writer=${SMOKE_SERVICE[1]:-}
+    if [ -z "$VIRTUAL_SERVICE_PID" ] || [ -z "$writer" ]; then
+        return 1
+    fi
+    exec {VIRTUAL_SERVICE_CONTROL_FD}>&"$writer" || return 1
+    SERVICE_STATUS=0
+}
 
 # 启动检查函数
 check_service_ready() {
@@ -394,67 +409,36 @@ check_service_ready() {
     return 1
 }
 
-# 服务终止函数
+# Used only for waiting/diagnostics; shutdown never sends signals to this numeric PID.
+service_is_owned() {
+    [[ "${VIRTUAL_SERVICE_PID:-}" =~ ^[1-9][0-9]*$ ]] || return 1
+    jobs -pr | grep -Fxq -- "$VIRTUAL_SERVICE_PID"
+}
+
+# The supervisor owns a private service group and cleans it before reaping its leader.
 stop_service() {
-    # 防止重复清理
-    if [ "$SERVICE_STATUS" = -1 ]; then
-        echo "[INFO] 服务未启动，跳过清理"
-        return 0
-    elif [ "$SERVICE_STATUS" = 1 ]; then
-        echo "[INFO] 服务已停止，跳过清理"
+    if [ "$SERVICE_STATUS" = -1 ] || [ "$SERVICE_STATUS" = 1 ]; then
         return 0
     fi
-
-    # 检查变量是否定义
-    if [ -z "$VIRTUAL_SERVICE_PID" ] || [ -z "$AISBENCH_SMOKE_SERVICE_PORT" ]; then
-        echo "[ERROR] PID 或端口未设置!"
-        return 1
+    if [[ "${VIRTUAL_SERVICE_CONTROL_FD:-}" =~ ^[1-9][0-9]*$ ]]; then
+        # An exited reader may cause SIGPIPE: isolate the write, never the owner wait.
+        ( printf 'stop\n' >&"$VIRTUAL_SERVICE_CONTROL_FD" ) 2>/dev/null || true
+        exec {VIRTUAL_SERVICE_CONTROL_FD}>&-
+        VIRTUAL_SERVICE_CONTROL_FD=''
     fi
-
-    # 优先优雅终止服务进程
-    if ps -p $VIRTUAL_SERVICE_PID >/dev/null; then
-        echo "尝试优雅终止服务..."
-        kill $VIRTUAL_SERVICE_PID
-        # 循环等待最多5秒
-        timeout=5
-        while [ $timeout -gt 0 ] && ps -p $VIRTUAL_SERVICE_PID >/dev/null; do
-            sleep 0.5
-            timeout=$((timeout - 1))
-        done
-        # 如果仍未退出，强制终止
-        if ps -p $VIRTUAL_SERVICE_PID >/dev/null; then
-            echo "强制终止服务..."
-            kill -9 $VIRTUAL_SERVICE_PID
-            sleep 1
+    local checks
+    for ((checks=0; checks<70; checks++)); do
+        if ! service_is_owned; then
+            wait "$VIRTUAL_SERVICE_PID" 2>/dev/null || true
+            SERVICE_STATUS=1
+            echo "[SUCCESS] 本次服务 supervisor 已结束；不清理其他端口占用者"
+            return 0
         fi
-    fi
-
-    # 释放端口：只处理与服务关联的进程
-    if lsof -i :$AISBENCH_SMOKE_SERVICE_PORT >/dev/null; then
-        echo "[WARNING] 端口 $AISBENCH_SMOKE_SERVICE_PORT 被占用"
-        # 获取占用端口的PID列表
-        local port_pids=$(lsof -t -i :$AISBENCH_SMOKE_SERVICE_PORT)
-        # 过滤掉已不存在的进程
-        for pid in $port_pids; do
-            if ps -p $pid >/dev/null; then
-                echo "终止进程 $pid"
-                kill -9 $pid
-            fi
-        done
-    fi
-
-    # 最终验证
-    if ps -p $VIRTUAL_SERVICE_PID >/dev/null; then
-        echo "[WARNING] 服务可能未关闭"
-        return 2
-    elif lsof -i :$AISBENCH_SMOKE_SERVICE_PORT >/dev/null; then
-        echo "[ERROR] 端口未释放"
-        return 3
-    else
-        SERVICE_STATUS=1
-        echo "[SUCCESS] 服务和端口已清理"
-        return 0
-    fi
+        sleep 0.1
+    done
+    # Never fall back to killing by port or killing the cleanup supervisor.
+    echo "[ERROR] 本次服务仍未停止；保留归属信息，不清理其他服务"
+    return 2
 }
 
 # 服务清理确认函数
@@ -551,13 +535,12 @@ register_cleanup_functions() {
 
 # 内部函数：执行所有注册的清理函数
 _execute_cleanup_functions() {
+    local exit_code=${1:-$?}
     # 防止重复进入
     if $TRAP_LOCK; then
         return
     fi
     TRAP_LOCK=true
-    
-    local exit_code=${1:-$?}  # 获取退出状态
     
     # 取消其他trap，避免递归
     trap - EXIT HUP INT TERM
@@ -574,8 +557,12 @@ _execute_cleanup_functions() {
     # 按注册顺序执行所有清理函数
     for func in "${TRAP_FUNCTIONS[@]}"; do
         echo "[INFO] 正在执行清理函数: $func" >&2
-        # 在子shell中执行以防止单个函数失败影响整体流程
-        ( $func ) || echo "[WARNING] 清理函数 $func 执行失败" >&2
+        # Service ownership/wait use this shell's job table, not a subshell copy.
+        if [ "$func" = trap_service_cleanup ]; then
+            "$func" || echo "[WARNING] 清理函数 $func 执行失败" >&2
+        else
+            ( "$func" ) || echo "[WARNING] 清理函数 $func 执行失败" >&2
+        fi
     done
     
     # 恢复原始信号处理
