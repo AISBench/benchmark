@@ -1,5 +1,7 @@
 import importlib.util
 import json
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -64,6 +66,42 @@ class TestTestPlanSelection(unittest.TestCase):
         result = self._plan(["some_new_module/main.py"])
         self.assertTrue(result["run_core"])
         self.assertEqual(result["unmapped"], ["some_new_module/main.py"])
+
+    def test_renamed_file_keeps_source_suite(self):
+        # --no-renames reports a move as old + new paths; the source suite must run.
+        result = self._plan(
+            ["plugins/prefix_cache/ais_bench_prefix_cache/manager.py", "docs/manager.py"]
+        )
+        self.assertTrue(result["run_prefix_cache"])
+        self.assertFalse(result["run_core"])
+        self.assertEqual(result["ignored"], ["docs/manager.py"])
+
+    @unittest.skipUnless(shutil.which("git"), "git is required")
+    def test_git_diff_no_renames_reports_both_paths(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            repo = Path(tmp_dir)
+
+            def git(*args):
+                return subprocess.run(
+                    ["git", "-c", "user.name=ci", "-c", "user.email=ci@example.com", *args],
+                    cwd=repo,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+
+            git("init", "-q")
+            (repo / "plugins" / "prefix_cache").mkdir(parents=True)
+            (repo / "docs").mkdir()
+            (repo / "plugins" / "prefix_cache" / "manager.py").write_text("x = 1\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "init")
+            base = git("rev-parse", "HEAD").stdout.strip()
+            git("mv", "plugins/prefix_cache/manager.py", "docs/manager.py")
+            git("commit", "-q", "-m", "move")
+            diff = git("diff", "--no-renames", "--name-only", base, "HEAD").stdout.split()
+
+        self.assertEqual(sorted(diff), ["docs/manager.py", "plugins/prefix_cache/manager.py"])
 
     def test_empty_change_list_falls_back_to_full_unit_tests(self):
         result = self._plan([])

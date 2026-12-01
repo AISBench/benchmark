@@ -206,7 +206,7 @@ CI 会按 PR 的改动路径选择实际执行的用例，规则维护在 `.gith
 - 仅 `.agents/skills/<技能>/**`：只跑对应技能单测；
 - 命中 `ais_bench/**`、`tests/**`、工作流等核心路径，或出现映射表未覆盖的路径：回退全量 UT。
 
-PR 的覆盖率门禁为增量覆盖率：只统计本次改动行，行覆盖率需达到 `tests/pytest.ini` 中 `fail_under` 的要求（当前 80%）。上表的 Total/Line/Branch 全量指标由每日定时任务、`workflow_dispatch` 全量入口或带 `force-full-ut` 标签的 PR 校验。
+PR 的覆盖率门禁为增量覆盖率：只统计本次改动行，行覆盖率需达到 `tests/pytest.ini` 中 `fail_under` 的要求（当前 80%）。上表的 Total/Line/Branch 全量指标由每日定时任务、`workflow_dispatch` 全量入口或带 `force-full-ut` 标签的 PR 校验；给 PR 添加 `force-full-ut` 标签会立即触发一次全量校验。
 
 ### PR 质量检查
 

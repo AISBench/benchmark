@@ -9,8 +9,10 @@ name: run_ut_on_pr
 # - 命中 ais_bench/**、tests/** 等核心路径，或出现未映射路径：回退全量 UT。
 # - PR 采用增量覆盖率门禁（只校验改动行）；schedule / workflow_dispatch /
 #   带 force-full-ut 标签的 PR 执行全量 UT 与全量覆盖率门禁。
+#   force-full-ut 通过 labeled 事件即时生效；其他标签的增删不会重复触发测试。
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
     inputs:
       force_full:
@@ -30,6 +32,8 @@ env:
 jobs:
   detect_changes:
     name: detect_changes
+    # 仅处理 force-full-ut 的标签事件，避免维护者添加其他标签时重复跑测试
+    if: github.event.action != 'labeled' || github.event.label.name == 'force-full-ut'
     runs-on: [self-hosted, Linux, run]
     timeout-minutes: 10
     outputs:
@@ -64,7 +68,9 @@ jobs:
           else
             base_sha="${{ github.event.pull_request.base.sha }}"
             git fetch --no-tags --depth=1 origin "${base_sha}"
-            git diff --name-only "${base_sha}" HEAD > changed_files.txt
+            # --no-renames：重命名会拆成“删除旧路径 + 新增新路径”，
+            # 避免只看到目标路径而漏掉原路径所属的测试套件
+            git diff --no-renames --name-only "${base_sha}" HEAD > changed_files.txt
             cat changed_files.txt
             python3 .github/scripts/ci_test_plan.py \
               --changed-files changed_files.txt \
@@ -90,7 +96,13 @@ jobs:
       - name: Run Test
         run: |
           pip3 install pytest pytest-cov pytest-xdist diff-cover -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
-          python3 tests/run_tests.py tests/UT -p 16
+          # 普通 PR 只校验改动行的增量覆盖率：关闭 pytest.ini 的全量 fail_under，
+          # 仍生成覆盖率报告，测试失败仍会使本步骤失败；全量入口保留原阈值
+          if [ "${{ needs.detect_changes.outputs.enforce_full_coverage }}" = "true" ]; then
+            python3 tests/run_tests.py tests/UT -p 16
+          else
+            python3 tests/run_tests.py tests/UT -p 16 --cov-fail-under 0
+          fi
       - name: Check Result
         run: |
           cur_dir=$(pwd)
@@ -281,7 +293,8 @@ jobs:
   pr_run_test:
     name: pr_run_test
     needs: [detect_changes, core_unit_tests, prefix_cache_tests, skill_unit_tests]
-    if: always()
+    # 与 detect_changes 保持同一过滤条件：非 force-full-ut 的标签事件整体跳过
+    if: always() && (github.event.action != 'labeled' || github.event.label.name == 'force-full-ut')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
