@@ -50,6 +50,13 @@ class TestGetDataPath(unittest.TestCase):
         with self.assertRaises(TypeError):
             get_data_path("rel/path", local_mode=False)
 
+    def test_expanduser_path_returns_expanded_absolute_path(self):
+        # 验证 ~/ 开头的路径会自动展开为绝对路径并直接返回，不会拼接 cache_dir
+        fake_home = os.path.abspath("/tmp/fake_home")
+        with patch.dict(os.environ, {"HOME": fake_home, "USERPROFILE": fake_home}, clear=False):
+            resolved = get_data_path("~/custom_data.jsonl", local_mode=True)
+            self.assertEqual(resolved, os.path.expanduser("~/custom_data.jsonl"))
+
 
 class TestGetSampleData(unittest.TestCase):
     def test_no_request_count_defaults_all(self):
@@ -102,6 +109,17 @@ class TestGetMetaJson(unittest.TestCase):
     def test_user_meta_path_not_exists_raises(self, mock_exists):
         with self.assertRaises(ValueError):
             get_meta_json("/data/path", "/custom/meta.json")
+
+    def test_user_meta_path_expanduser(self):
+        # 验证显式传入 ~/ 路径的 meta_path 能正确展开读取
+        fake_home = os.path.abspath("/tmp/fake_home")
+        expected_meta = os.path.join(fake_home, "custom.meta.json")
+        m = mock_open(read_data='{"request_count": 2}')
+        with patch.dict(os.environ, {"HOME": fake_home, "USERPROFILE": fake_home}, clear=False), \
+             patch("os.path.exists", side_effect=lambda p: os.path.normpath(p) == os.path.normpath(expected_meta)), \
+             patch("builtins.open", m):
+            out = get_meta_json("/data/path", "~/custom.meta.json")
+            self.assertEqual(out, {"request_count": 2})
 
 
 if __name__ == "__main__":
