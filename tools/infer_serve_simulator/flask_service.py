@@ -3,10 +3,15 @@ import os
 import time
 from flask import Flask, jsonify, request, Response
 from api import OpenAIChatAPI, OpenAIAPI, TGIAPI, TritonAPI, MindIEOriginAPI, MindIEOriginTokenAPI
+from api.base_api import load_yaml_config
 from api.metrics_api import MetricsAPI
+from prefix_cache_state import configure_tracker, get_tracker
 import threading
 
 app = Flask(__name__)
+
+# Prefix Cache 统计状态随服务进程存活；需以 PROCESS_NUM=1 启动才能得到全局一致的指标。
+configure_tracker(load_yaml_config().get("prefix_cache", {}))
 
 active_connections = 0
 
@@ -42,9 +47,23 @@ def openai_chat_api_general(): # 处理服务的主函数
     return api.generate_stream(req_data)
 
 
+def _record_prefix_cache(req_data):
+    """按 X-data-parallel-rank 头把请求 prompt 记入对应引擎的前缀缓存账本。"""
+    tracker = get_tracker()
+    if not tracker.enabled:
+        return
+    prompt = req_data.get("prompt")
+    if not isinstance(prompt, str) or not prompt:
+        return
+    raw_rank = request.headers.get("X-data-parallel-rank")
+    rank = int(raw_rank) if raw_rank and raw_rank.isdigit() else 0
+    tracker.record(prompt, rank)
+
+
 @app.route('/v1/completions', methods=['POST'])
 def openai_api_general(): # 处理服务的主函数
     req_data = request.get_json()
+    _record_prefix_cache(req_data)
     api = OpenAIAPI(request_model=req_data.get('model')) # 每个请求独立选择延迟配置
     if not req_data.get("stream", False): # 非流式场景的处理
         return api.generate_text(req_data)
@@ -109,6 +128,13 @@ def metrics_api():
     """
     api = MetricsAPI()
     return api.handle_metrics()
+
+
+@app.route('/reset_prefix_cache', methods=['POST'])
+def reset_prefix_cache():
+    """清空所有引擎的前缀缓存块并重置 queries/hits 计数器。"""
+    get_tracker().reset()
+    return jsonify({"status": "ok"})
 
 
 if __name__ == '__main__': # 单进程用python3 直接执行
