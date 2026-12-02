@@ -1,3 +1,6 @@
+import json
+import os
+import tempfile
 import unittest
 from unittest.mock import patch, mock_open, MagicMock
 
@@ -210,6 +213,72 @@ class TestHelpers(unittest.TestCase):
         mock_ais_logger.return_value = MagicMock()
         with self.assertRaises(ValueError):
             get_max_token_list_from_meta_json_file({"method": "other", "params": {}}, 2)
+
+    def test_custom_dataset_relative_path_resolved_from_cwd(self):
+        """回归测试 Issue #732：在不同于 benchmark 包目录的临时工作目录下解析相对路径自定义数据集"""
+        orig_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as work_tmpdir, tempfile.TemporaryDirectory() as other_tmpdir:
+            try:
+                os.chdir(work_tmpdir)
+                expected_cwd = os.getcwd()
+                # 准备当前目录下的 ./custom_data.jsonl 与子目录下的 data/custom_qa.csv 及 meta 文件
+                jsonl_rel = './custom_data.jsonl'
+                with open(jsonl_rel, 'w', encoding='utf-8') as f:
+                    f.write(json.dumps({'question': '1+1=', 'A': '1', 'B': '2', 'C': '3', 'answer': 'B'}) + '\n')
+
+                os.makedirs('data', exist_ok=True)
+                csv_rel = os.path.join('data', 'custom_qa.csv')
+                with open(csv_rel, 'w', encoding='utf-8') as f:
+                    f.write('question,answer\n2+2=,4\n')
+
+                meta_rel = './custom_meta.json'
+                with open(meta_rel, 'w', encoding='utf-8') as f:
+                    json.dump({'sampling_mode': 'default', 'request_count': 1}, f)
+
+                mcq_cfg = make_custom_dataset_config({'path': jsonl_rel, 'meta_path': meta_rel})
+                qa_cfg = make_custom_dataset_config({'path': csv_rel})
+
+                self.assertEqual(mcq_cfg['path'], os.path.join(expected_cwd, 'custom_data.jsonl'))
+                self.assertEqual(mcq_cfg['meta_path'], os.path.join(expected_cwd, 'custom_meta.json'))
+                self.assertEqual(qa_cfg['path'], os.path.join(expected_cwd, 'data', 'custom_qa.csv'))
+
+                # 切换到无关目录后，模拟任务加载阶段仍能从解析后的绝对路径正确加载，不会跑去 benchmark 目录查找
+                os.chdir(other_tmpdir)
+                mcq_ds = CustomDataset.load(mcq_cfg['path'], meta_path=mcq_cfg['meta_path'])
+                qa_ds = CustomDataset.load(qa_cfg['path'], meta_path=qa_cfg['meta_path'])
+                self.assertEqual(len(mcq_ds), 1)
+                self.assertEqual(mcq_ds[0]['answer'], 'B')
+                self.assertEqual(len(qa_ds), 1)
+                self.assertEqual(qa_ds[0]['answer'], '4')
+            finally:
+                os.chdir(orig_cwd)
+
+    def test_parse_example_dataset_expanduser_and_absolute_paths(self):
+        """测试自定义数据集支持 ~/ 路径展开与绝对路径保留"""
+        with tempfile.TemporaryDirectory() as fake_home:
+            dataset_file = os.path.join(fake_home, 'home_custom.jsonl')
+            meta_file = os.path.join(fake_home, 'home_custom.meta.json')
+            with open(dataset_file, 'w', encoding='utf-8') as f:
+                f.write(json.dumps({'question': 'hello', 'answer': 'world'}) + '\n')
+            with open(meta_file, 'w', encoding='utf-8') as f:
+                json.dump({'sampling_mode': 'default', 'request_count': 1}, f)
+
+            with patch.dict(os.environ, {'HOME': fake_home, 'USERPROFILE': fake_home}, clear=False):
+                tilde_cfg = make_custom_dataset_config({
+                    'path': '~/home_custom.jsonl',
+                    'meta_path': '~/home_custom.meta.json',
+                })
+                self.assertEqual(tilde_cfg['path'], os.path.abspath(dataset_file))
+                self.assertEqual(tilde_cfg['meta_path'], os.path.abspath(meta_file))
+                ds = CustomDataset.load(tilde_cfg['path'], meta_path=tilde_cfg['meta_path'])
+                self.assertEqual(ds[0]['question'], 'hello')
+
+            abs_cfg = make_custom_dataset_config({
+                'path': os.path.abspath(dataset_file),
+                'meta_path': os.path.abspath(meta_file),
+            })
+            self.assertEqual(abs_cfg['path'], os.path.abspath(dataset_file))
+            self.assertEqual(abs_cfg['meta_path'], os.path.abspath(meta_file))
 
 
 if __name__ == '__main__':

@@ -233,7 +233,9 @@ def make_qa_gen_config(meta, logger):
 
 def parse_example_dataset(config):
     # config -> .meta.jsonl -> parsed_results
-    path = config['path']
+    raw_path = config['path']
+    # 将自定义数据集路径展开 ~ 并相对于当前工作目录转为绝对路径
+    path = os.path.abspath(os.path.expanduser(raw_path)) if raw_path else raw_path
 
     # load sample and get parsed_meta
     parsed_meta = {}
@@ -272,10 +274,16 @@ def parse_example_dataset(config):
     parsed_meta['infer_method'] = 'gen'
 
     # get meta data path
-    parsed_meta['meta_path'] = config.get('meta_path')
+    meta_path = config.get('meta_path')
+    if meta_path:
+        meta_path = os.path.abspath(os.path.expanduser(meta_path))
+    parsed_meta['meta_path'] = meta_path
 
     # get config meta
     config_meta = copy.deepcopy(config)
+    config_meta['path'] = path
+    if 'meta_path' in config_meta:
+        config_meta['meta_path'] = meta_path
 
     # merge meta
     meta = {}

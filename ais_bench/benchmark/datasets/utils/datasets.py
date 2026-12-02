@@ -48,7 +48,8 @@ def get_data_path(dataset_path: str, local_mode: bool = True):
     cache_dir = get_cache_dir(default_dir)
 
     # For absolute path customized by the users, will not auto download dataset
-    if dataset_path.startswith('/'):
+    dataset_path = os.path.expanduser(dataset_path)
+    if os.path.isabs(dataset_path) or dataset_path.startswith('/'):
         return dataset_path
 
     # For relative path, with CACHE_DIR
@@ -110,6 +111,8 @@ def get_meta_json(dataset_path, meta_path):
     ori_meta_path = meta_path
     if not meta_path:
         meta_path = dataset_path + '.meta.json'
+    else:
+        meta_path = os.path.expanduser(meta_path)
     if os.path.exists(meta_path):
         with open(meta_path, 'r', encoding='utf-8') as f:
             meta_json_conf = json.load(f)
