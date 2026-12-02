@@ -1,0 +1,54 @@
+{
+  "schema_version": "1.0",
+  "run": {
+    "run_id": "prefix-cache-warmup-smoke",
+    "random_seed": 42,
+    "output_dir": "./outputs/unused",
+    "overwrite": false
+  },
+  "tokenizer": {
+    "path": "/unused",
+    "block_size": 16,
+    "revision": null,
+    "trust_remote_code": false
+  },
+  "corpus": {
+    "path": "/unused",
+    "field": "question",
+    "selection": {"mode": "random"}
+  },
+  "requests": {
+    "count": 8,
+    "input_length": {
+      "mode": "range",
+      "ranges": [{"min": 64, "max": 128, "count": 8}]
+    },
+    "output_length": {"mode": "fixed", "value": 8}
+  },
+  "prefix_cache": {
+    "mode": "warmup",
+    "target_hit_rate": 0.5,
+    "seed_blocks": 1,
+    "minimum_non_shared_length": 16,
+    "groups": {"count": 1, "assignment": {"mode": "uniform"}},
+    "order": {"strategy": "interleave"}
+  },
+  "service": {
+    "inference_url": "http://127.0.0.1:1/v1/completions",
+    "metrics_url": "http://127.0.0.1:1/metrics",
+    "reset_url": "http://127.0.0.1:1/reset_prefix_cache",
+    "model": "aisbench-smoke-functional/qwen",
+    "dp_size": 1,
+    "assume_empty_cache": false,
+    "engine_label_map": {},
+    "timeout_seconds": 30,
+    "api_key": "",
+    "poll_interval_seconds": 0.5
+  },
+  "validation": {"target_warning_pp": 10.0, "actual_warning_pp": 30.0},
+  "aisbench": {
+    "config": "./unused.py",
+    "work_dir": "./work",
+    "extra_args": {"--num-warmups": 0}
+  }
+}
