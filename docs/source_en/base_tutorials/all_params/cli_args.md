@@ -93,7 +93,7 @@ Valid only when the mode is `perf` or `perf_viz`.
 | `--spec-decode`         | Enable speculative decoding metrics collection from the inference server's Prometheus `/metrics` endpoint. Only effective in `--mode perf`. For detailed usage, see 📚 [Speculative Decoding Metrics Collection](../../advanced_tutorials/spec_decode.md). | `--spec-decode` |
 
 ### Agent Evaluation Parameters
-Effective only when `--mode` is `agent` or `agent_viz`. AISBench runs agent evaluation through [Harbor](https://github.com/harbor-framework/harbor); unified semantic parameters (model service base url / API key / LLM call parameters, etc.) are translated automatically by `AgentParamAdapter` into each agent's private kwargs / environment variables. For detailed usage, see 📚 [Agent Evaluation](../base_tutorials/scenes_intro/agent_benchmark.md).
+Effective only when `--mode` is `agent` or `agent_viz`. AISBench runs agent evaluation through [Harbor](https://github.com/harbor-framework/harbor); unified semantic parameters (model service base url / API key / LLM call parameters, etc.) are translated automatically by `AgentParamAdapter` into each agent's private kwargs / environment variables. For detailed usage, see 📚 [Agent Evaluation](../scenes_intro/agent_benchmark.md).
 
 | Parameter | Description | Example |
 | ---- | ---- | ---- |

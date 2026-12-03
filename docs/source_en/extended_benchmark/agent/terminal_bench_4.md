@@ -19,6 +19,23 @@ Download the agent offline dependency packages for the corresponding OS from [Ag
 
 **Environment requirements**: x86_64 (the image package does not support aarch64); disk >= 400G; docker compose > 2.0.0 and buildx > 0.18.0 (dind mode additionally requires docker > 20.0.0); offline environments need PyPI/apt mirrors (related patch scripts are included in dep.zip).
 
+After extracting `dep.zip` with `unzip dep.zip -d dep`, use the following paths:
+
+| Path | Purpose | Step |
+| --- | --- | --- |
+| `dep/01-release-validation/validate_release.py` | Check the release tag, task and image counts, and pinned digests. | 1 |
+| `dep/01-release-validation/check_package_consistency.py` | Cross-check the task package, manifest, and Compose files. | 1 |
+| `dep/03-runtime-container/start_tb4_agent_runtime.sh` | Start the runtime container. In DinD mode, mount the dataset, agent dependencies, and trials at the same paths on both sides. | 5a or 4b |
+| `dep/05-agent-deps/post.sh` | Repair the offline Claude Code bundle's installation under `/root/.local`. | 3 |
+| `dep/07-payments-verifier/install_payments_verifier.sh` | Install the payments verifier's pip mirror patch. | 6 |
+| `dep/runtime-patches/install_runtime_patches.sh` | Patch mini-swe-agent configuration normalization and exception logging. | 7 |
+| `dep/runtime-patches/task-fixes/apply_task_fixes.sh` | Strip digests, patch task configurations, and rebuild the local verifier images. | 7 |
+| `dep/run/run_tb4_full_eval.sh` | Run preflight checks and launch evaluation. Set `CHECK_ONLY=1` for preflight only. | 11 |
+| `dep/run/run_mini_swe_full_n8.sh` | Run the 63 CPU tasks and redact logs and artifacts. | 11 |
+| `dep/build-patch/tb4-manifest.json` | Supply image tags for the inner daemon's image check. | 11 |
+| `dep/run/probe_deepseek_balance.py` | Check the DeepSeek account status and balance. | 8 |
+| `dep/README.md` | Identify host-specific settings for paths, proxies, and image names. | 1 |
+
 ## 2. The Two Run Modes
 
 | Aspect | socket mode (default, recommended) | dind mode (strong isolation) |

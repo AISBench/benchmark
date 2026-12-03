@@ -484,6 +484,8 @@ custom_all_7  vabench_t2av/second_lsa      higher          2.35772      23.58   
 custom_all_7  vabench_t2av/total           higher                —      67.88        15      15            —        0       —           —  自定义子集预览总分（非官方）
 ```
 
+The final label in the example means “custom subset preview score (unofficial).”
+
 | Column | Meaning for a metric row |
 | --- | --- |
 | `model` | Model abbreviation in the AISBench configuration, usually `models[0]['abbr']` |

@@ -606,6 +606,8 @@ ais_bench ais_bench/configs/performance_benchmark/multi_task_synthetic_zh_cn.py 
 
 ### 固定请求数测评
 
+#### 控制读取的样本数
+
 当数据集规模过大，只想针对部分样本执行性能测试时，可使用以下两种方式控制读取的数据范围，二者作用一致，按使用习惯选择即可：
 
 - **基础方式**：通过命令行参数 📚 [`--num-prompts`](../all_params/cli_args.md#公共参数) 直接指定读取的数据条数，无需修改配置文件，使用最简单。
@@ -683,6 +685,10 @@ ais_bench --models vllm_api_stream_chat --datasets demo_gsm8k_gen_4_shot_cot_cha
 
 > ⚠️ 注意：当前数据集会按照默认队列顺序依次读取，不支持随机抽样或打乱顺序。同时配置文件中设置 `reader_cfg.test_range` 与命令行 `--num-prompts` 时，命令行参数 `--num-prompts` 优先级更高。
 
+
+#### 固定请求数并取消发送速率限制
+
+使用 `--num-prompts` 控制读取的样本数。需要取消发送速率限制时，可参照 [固定请求数测评配置](https://github.com/AISBench/benchmark/blob/master/ais_bench/configs/performance_benchmark/performance_fixed_request.py)，将模型的 `request_rate` 设为 `-1`。实际并发量仍受模型配置的 `batch_size` 限制。
 
 ## 通过自定义配置文件实现
 
