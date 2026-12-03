@@ -26,6 +26,8 @@ For details on how to write the following custom configuration file, please refe
 
 ### One-Click Evaluation
 
+ShareGPT and synthetic datasets require a local model directory containing the tokenizer. In the commands below, replace `/path/to/model` with the directory for your deployed model on the machine running AISBench.
+
 After the service is started, the following **custom configuration file** can be used to send the `ShareGPT` dataset to the service at `request_rate=1` (QPS) for performance evaluation.
 
 - Configuration file content:
@@ -50,7 +52,7 @@ After the service is started, the following **custom configuration file** can be
 
 - Execution command (you can also append `--num-prompts N` to limit the number of requests sent):
   ```bash
-  ais_bench ais_bench/configs/performance_benchmark/performance_qwen2_7b_sharegpt.py --mode perf
+  ais_bench ais_bench/configs/performance_benchmark/performance_qwen2_7b_sharegpt.py --mode perf --path /path/to/model
   ```
 
 After the task is completed, you can view the performance result report in the `summary/` directory under the task output directory.
@@ -224,7 +226,7 @@ The configuration file content is consistent with the [Quick Start One-Click Eva
 Execution command:
 
 ```bash
-ais_bench ais_bench/configs/performance_benchmark/performance_qwen2_7b_sharegpt.py --mode perf
+ais_bench ais_bench/configs/performance_benchmark/performance_qwen2_7b_sharegpt.py --mode perf --path /path/to/model
 ```
 
 :::
@@ -233,7 +235,7 @@ ais_bench ais_bench/configs/performance_benchmark/performance_qwen2_7b_sharegpt.
 You can also use the preset configuration file for one-click evaluation (the service address needs to be configured in the model configuration file [vllm_api_stream_chat.py](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/models/vllm_api/vllm_api_stream_chat.py)):
 
 ```bash
-ais_bench --models vllm_api_stream_chat --datasets sharegpt_gen -m perf
+ais_bench --models vllm_api_stream_chat --datasets sharegpt_gen -m perf --path /path/to/model
 ```
 
 :::
@@ -339,7 +341,7 @@ ais_bench --models vllm_api_general_stream vllm_api_stream_chat --datasets gsm8k
 
 #### Run the evaluation
 
-Run the same selection after removing `--search`, or use the corresponding configuration below. AISBench prints the timestamped output directory and a log path for each subtask.
+To use the model files you just edited, repeat the command above without `--search`. If you run `multi_task_zh_cn.py` instead, edit `host_ip` and `host_port` for both `models[0]` and `models[1]` **in that file** first. It overrides the imported addresses with `localhost:8080` and `localhost:8081`.
 
 ```bash
 ais_bench ais_bench/configs/performance_benchmark/multi_task_zh_cn.py --mode perf
@@ -432,7 +434,7 @@ work_dir = "outputs/default/"
 Execution command:
 
 ```bash
-ais_bench ais_bench/configs/performance_benchmark/performance_multi_rate.py --mode perf
+ais_bench ais_bench/configs/performance_benchmark/performance_multi_rate.py --mode perf --path /path/to/model
 ```
 
 :::
@@ -450,6 +452,8 @@ Supports simultaneous evaluation of multiple models on the same dataset, suitabl
 ::::{tab-set}
 :::{tab-item} ⭐ Custom Configuration File
 
+Set each model’s `path` to its local tokenizer directory in `performance_multi_model.py`, alongside its endpoint. For the command-line alternative, set `path` in each model file selected by `--models`.
+
 ```python
 from mmengine.config import read_base
 
@@ -458,6 +462,9 @@ with read_base():
     from ais_bench.benchmark.configs.datasets.sharegpt.sharegpt_gen import sharegpt_datasets as datasets
     from ais_bench.benchmark.configs.models.vllm_api.vllm_api_stream_chat import models as vllm_api_stream_chat
     from ais_bench.benchmark.configs.models.vllm_api.vllm_api_general_stream import models as vllm_api_general_stream
+
+vllm_api_stream_chat[0]["path"] = "/path/to/first/model"
+vllm_api_general_stream[0]["path"] = "/path/to/second/model"
 
 # Rename the abbr of each model so that the results are distinguishable
 vllm_api_stream_chat[0]["abbr"] = "vllm-qwen2.5-7b"
@@ -548,7 +555,7 @@ work_dir = "outputs/default/"
 Execution command:
 
 ```bash
-ais_bench ais_bench/configs/performance_benchmark/performance_synthetic.py --mode perf
+ais_bench ais_bench/configs/performance_benchmark/performance_synthetic.py --mode perf --path /path/to/model
 ```
 
 Using the command line for one synthetic dataset:
@@ -564,7 +571,7 @@ Set `generation_kwargs.ignore_eos=True` on a vLLM endpoint to prevent early term
 #### Run the performance evaluation
 
 ```bash
-ais_bench --models vllm_api_stream_chat --datasets synthetic_gen_string -m perf
+ais_bench --models vllm_api_stream_chat --datasets synthetic_gen_string -m perf --path /path/to/model
 ```
 
 It is not supported to specify multiple synthetic datasets with different lengths in a single command. It is recommended to use a custom configuration file.
@@ -587,7 +594,7 @@ For detailed instructions on writing custom configuration files, please refer to
 To pair by index, run the following configuration. Its six subtasks use batch sizes 1, 2, 4, 8, 16, and 32. Each sends 100 requests at `request_rate=0`. The corresponding input and output ranges are both (1, 2), (2, 4), (4, 8), (8, 16), (16, 32), and (32, 64). Keep the model and dataset lists the same length when adding a subtask.
 
 ```bash
-ais_bench ais_bench/configs/performance_benchmark/multi_task_synthetic_zh_cn.py --mode perf
+ais_bench ais_bench/configs/performance_benchmark/multi_task_synthetic_zh_cn.py --mode perf --path /path/to/model
 ```
 
 To select specific combinations, use `model_dataset_combinations`. The example below selects three input/output pairs from four datasets: (256, 256), (256, 512), and (512, 256).
@@ -647,7 +654,7 @@ work_dir = "outputs/default/"
 Execution command:
 
 ```bash
-ais_bench ais_bench/configs/performance_benchmark/performance_seq_combinations.py --mode perf
+ais_bench ais_bench/configs/performance_benchmark/performance_seq_combinations.py --mode perf --path /path/to/model
 ```
 
 :::
@@ -664,7 +671,7 @@ Not supported.
 
 When the dataset scale is too large and you only want to perform performance testing on a subset of samples, you can use either of the following two approaches to control the data reading range. They achieve the same goal, so just pick the one that fits your habit:
 
-- **Basic approach**: Specify the number of data entries to read directly via the command-line parameter 📚 [`--num-prompts`](../all_params/cli_args.md#common-parameters). No configuration file modification is required, and it is the simplest to use.
+- **Basic approach**: Specify the number of data entries to read directly via the command-line parameter 📚 [`--num-prompts`](../all_params/cli_args.md#common-parameters). Choose a dataset without a preset range, or clear its existing range as shown below.
 - **Advanced approach (more powerful)**: Set the `reader_cfg.test_range` field of the dataset in the custom configuration file, which supports a more flexible sampling range (e.g., specifying a start index and custom step). For detailed usage, refer to 📚 [Custom Configuration Files](../../advanced_tutorials/run_custom_config.md).
 
 Example as follows:
@@ -687,11 +694,12 @@ with read_base():
     from ais_bench.benchmark.configs.datasets.demo.demo_gsm8k_gen_4_shot_cot_chat_prompt import gsm8k_datasets as datasets
     from ais_bench.benchmark.configs.models.vllm_api.vllm_api_stream_chat import models as vllm_api_stream_chat
 
+datasets[0]["reader_cfg"].pop("test_range", None)
 models = vllm_api_stream_chat
 # ...For other parameter configurations, please refer to the configuration file
 ```
 
-Execute the command (specify reading only 1 sample via `--num-prompts 1`):
+Before running this command, replace the active `test_range` assignment in `performance_fixed_request.py` with the `pop` line above. This clears the range inherited from the demo dataset so `--num-prompts 1` takes effect.
 
 ```bash
 ais_bench ais_bench/configs/performance_benchmark/performance_fixed_request.py --mode perf --num-prompts 1
@@ -730,14 +738,14 @@ ais_bench ais_bench/configs/performance_benchmark/performance_fixed_request.py -
 :::{tab-item} Alternative: Using Command-Line Parameters
 
 ```bash
-ais_bench --models vllm_api_stream_chat --datasets demo_gsm8k_gen_4_shot_cot_chat_prompt --mode perf --num-prompts 1
+ais_bench --models vllm_api_stream_chat --datasets gsm8k_gen_4_shot_cot_chat_prompt --mode perf --num-prompts 1
 ```
 The above command only performs inference on the first entry in the sample dataset and only measures the performance of this one entry.
 
 :::
 ::::
 
-> ⚠️ Note: Currently, the dataset is read sequentially in the default queue order; random sampling or shuffling is not supported. When `reader_cfg.test_range` in the configuration file and the command-line `--num-prompts` are both specified, the command-line parameter `--num-prompts` takes precedence.
+> ⚠️ Note: Currently, the dataset is read sequentially in the default queue order; random sampling or shuffling is not supported. For a single `--num-prompts` value, an existing `reader_cfg.test_range` takes precedence. The CLI examples use the full GSM8K preset, which has no preset range.
 
 #### Fixed Request Count Performance Evaluation
 
@@ -768,7 +776,7 @@ models[0]["generation_kwargs"] = dict(temperature=0.01, ignore_eos=True)
 work_dir = "outputs/default/"
 ```
 
-Execution command (you can append `--num-prompts 100` to fix the total number of requests):
+With the unmodified configuration, this command uses the preset `[0:8]` range. To request 100 samples, clear `test_range` as in method 1 and append `--num-prompts 100`, or use the full GSM8K command in the next tab.
 
 ```bash
 ais_bench ais_bench/configs/performance_benchmark/performance_fixed_request.py --mode perf
@@ -778,7 +786,7 @@ ais_bench ais_bench/configs/performance_benchmark/performance_fixed_request.py -
 :::{tab-item} Alternative: Command-Line Parameters
 
 ```bash
-ais_bench --models vllm_api_stream_chat --datasets demo_gsm8k_gen_4_shot_cot_chat_prompt --mode perf --num-prompts 100 --request-rate 0
+ais_bench --models vllm_api_stream_chat --datasets gsm8k_gen_4_shot_cot_chat_prompt --mode perf --num-prompts 100 --request-rate 0
 ```
 
 :::

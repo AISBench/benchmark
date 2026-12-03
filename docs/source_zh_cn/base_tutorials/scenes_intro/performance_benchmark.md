@@ -14,10 +14,12 @@ vllm serve Qwen/Qwen2.5-7B-Instruct --port 8080 --max-model-len 4096
 
 ### 一键测评
 
+ShareGPT 和合成数据集需要在运行 AISBench 的机器上读取分词器。请将以下命令中的 `/path/to/model` 替换为与部署模型对应、包含分词器的本地目录。
+
 服务就绪并准备好 ShareGPT 数据集后，运行以下配置。它默认连接本机 8080 端口，以每秒 1 个请求发送，`batch_size` 为 50。可追加 `--num-prompts N` 限制样本数，在本次运行的 `summary/` 目录查看结果。
 
 ```bash
-ais_bench ais_bench/configs/performance_benchmark/performance_qwen2_7b_sharegpt.py --mode perf
+ais_bench ais_bench/configs/performance_benchmark/performance_qwen2_7b_sharegpt.py --mode perf --path /path/to/model
 ```
 
 ### 命令含义
@@ -207,7 +209,7 @@ models = vllm_api_general_stream + vllm_api_stream_chat
 # ...其余参数配置详见配置文件
 ```
 
-修改好配置文件后，执行命令：
+使用下面的命令前，请直接在 `multi_task_zh_cn.py` 中填写 `models[0]` 和 `models[1]` 的 `host_ip`、`host_port`。该文件会把导入的模型地址覆盖为 `localhost:8080` 和 `localhost:8081`。若已修改 `--search` 查到的模型文件，可用同一条命令去掉 `--search` 启动测评。
 
 ```bash
 ais_bench ais_bench/configs/performance_benchmark/multi_task_zh_cn.py --mode perf
@@ -395,12 +397,12 @@ ais_bench ais_bench/configs/performance_benchmark/performance_multi_dataset.py -
 以下示例为每个速率复制模型配置并设置不同的 `abbr`，在 ShareGPT 上分别以每秒 1、2、4、8 个请求测评。
 
 ```bash
-ais_bench ais_bench/configs/performance_benchmark/performance_multi_rate.py --mode perf
+ais_bench ais_bench/configs/performance_benchmark/performance_multi_rate.py --mode perf --path /path/to/model
 ```
 
 #### 指定多个模型
 
-以下示例用两个独立的服务配置测评 ShareGPT。分别设置服务地址、端口和 `abbr`，以便区分结果。
+请在 `performance_multi_model.py` 中分别填写两个模型的 `host_ip`、`host_port` 和 `path`。每个 `path` 都应指向对应模型在测评机上的分词器目录。用不同的 `abbr` 区分两组 ShareGPT 结果。
 
 ```bash
 ais_bench ais_bench/configs/performance_benchmark/performance_multi_model.py --mode perf
@@ -455,7 +457,7 @@ models[0]["generation_kwargs"] = dict(temperature=0.01, ignore_eos=True)
 执行命令：
 
 ```bash
-ais_bench ais_bench/configs/performance_benchmark/synthetic_gen_string_zh_cn.py --mode perf
+ais_bench ais_bench/configs/performance_benchmark/synthetic_gen_string_zh_cn.py --mode perf --path /path/to/model
 ```
 
 也可以通过命令行运行单个合成数据集：
@@ -522,7 +524,7 @@ models = [
 
 执行以下命令：
 ```bash
-ais_bench --models  vllm_api_stream_chat --datasets synthetic_gen_string -m perf
+ais_bench --models  vllm_api_stream_chat --datasets synthetic_gen_string -m perf --path /path/to/model
 ```
 
 完成后，输出目录结构同[多任务测评](#多任务测评)章节所示，会在 performance/vllm-api-stream-chat/synthetic* 下生成相应的 CSV/JSON/HTML 文件。
@@ -535,7 +537,7 @@ ais_bench --models  vllm_api_stream_chat --datasets synthetic_gen_string -m perf
 要一次测试多个固定长度，可运行下例。它以每秒 2 个请求测评 256、512、1024 三种输入长度与 256、512 两种输出长度的六个组合，每组 100 个请求。
 
 ```bash
-ais_bench ais_bench/configs/performance_benchmark/performance_synthetic.py --mode perf
+ais_bench ais_bench/configs/performance_benchmark/performance_synthetic.py --mode perf --path /path/to/model
 ```
 
 ### 自定义序列的多任务组合测评
@@ -631,7 +633,7 @@ infer = dict(
 执行命令：
 
 ```bash
-ais_bench ais_bench/configs/performance_benchmark/multi_task_synthetic_zh_cn.py --mode perf
+ais_bench ais_bench/configs/performance_benchmark/multi_task_synthetic_zh_cn.py --mode perf --path /path/to/model
 ```
 
 上述示例中：
@@ -662,7 +664,7 @@ ais_bench ais_bench/configs/performance_benchmark/multi_task_synthetic_zh_cn.py 
 也可以只挑选部分长度组合。下例先由 256、512 两种输入长度和两种输出长度生成四个数据集，再通过 `model_dataset_combinations` 选择前三个。实际测评的输入、输出长度依次为 (256, 256)、(256, 512)、(512, 256)。
 
 ```bash
-ais_bench ais_bench/configs/performance_benchmark/performance_seq_combinations.py --mode perf
+ais_bench ais_bench/configs/performance_benchmark/performance_seq_combinations.py --mode perf --path /path/to/model
 ```
 
 ### 固定请求数测评
@@ -671,7 +673,7 @@ ais_bench ais_bench/configs/performance_benchmark/performance_seq_combinations.p
 
 当数据集规模过大，只想针对部分样本执行性能测试时，可使用以下两种方式控制读取的数据范围，二者作用一致，按使用习惯选择即可：
 
-- **基础方式**：通过命令行参数 📚 [`--num-prompts`](../all_params/cli_args.md#公共参数) 直接指定读取的数据条数，无需修改配置文件，使用最简单。
+- **基础方式**：通过命令行参数 📚 [`--num-prompts`](../all_params/cli_args.md#公共参数) 指定读取的数据条数。请选择没有预设采样范围的数据集，或按下例清除已有范围。
 - **进阶方式（功能更强大）**：在自定义配置文件中设置数据集的 `reader_cfg.test_range` 字段，支持更灵活的采样范围（如指定起始位置、自定义步长等），详细用法可参考 📚 [自定义配置文件](../../advanced_tutorials/run_custom_config.md)。
 
 示例如下：
@@ -694,11 +696,12 @@ with read_base():
     from ais_bench.benchmark.configs.datasets.demo.demo_gsm8k_gen_4_shot_cot_chat_prompt import gsm8k_datasets as datasets
     from ais_bench.benchmark.configs.models.vllm_api.vllm_api_stream_chat import models as vllm_api_stream_chat
 
+datasets[0]["reader_cfg"].pop("test_range", None)
 models = vllm_api_stream_chat
 # ...其余参数配置详见配置文件
 ```
 
-执行命令（通过 `--num-prompts 1` 指定仅读取 1 条样本）：
+先在 `fixed_prompts_zh_cn.py` 中导入数据集后加入上面的 `pop` 一行，清除 demo 数据集继承的范围，再用 `--num-prompts 1` 读取第一条样本：
 
 ```bash
 ais_bench ais_bench/configs/performance_benchmark/fixed_prompts_zh_cn.py --mode perf --num-prompts 1
@@ -737,19 +740,23 @@ ais_bench ais_bench/configs/performance_benchmark/fixed_prompts_zh_cn.py --mode 
 :::{tab-item} 备选：使用命令行参数
 
 ```bash
-ais_bench --models vllm_api_stream_chat --datasets demo_gsm8k_gen_4_shot_cot_chat_prompt -m perf --num-prompts 1
+ais_bench --models vllm_api_stream_chat --datasets gsm8k_gen_4_shot_cot_chat_prompt -m perf --num-prompts 1
 ```
 上述命令仅对示例数据集中的第一条记录进行推理并测量性能。
 
 :::
 ::::
 
-> ⚠️ 注意：当前数据集会按照默认队列顺序依次读取，不支持随机抽样或打乱顺序。同时配置文件中设置 `reader_cfg.test_range` 与命令行 `--num-prompts` 时，命令行参数 `--num-prompts` 优先级更高。
+> ⚠️ 注意：当前数据集会按照默认队列顺序依次读取，不支持随机抽样或打乱顺序。命令行传入单个 `--num-prompts` 值时，已设置的 `reader_cfg.test_range` 优先。命令行示例使用没有预设范围的完整 GSM8K 配置。
 
 
 #### 固定请求数并取消发送速率限制
 
-使用 `--num-prompts` 控制读取的样本数。需要取消发送速率限制时，可参照 [固定请求数测评配置](https://github.com/AISBench/benchmark/blob/master/ais_bench/configs/performance_benchmark/performance_fixed_request.py)，将模型的 `request_rate` 设为 `0`（未启用时间戳回放时生效）。实际并发量仍受模型配置的 `batch_size` 限制。
+使用 `--num-prompts` 控制读取的样本数。需要取消发送速率限制时，可参照 [固定请求数测评配置](https://github.com/AISBench/benchmark/blob/master/ais_bench/configs/performance_benchmark/performance_fixed_request.py)，将模型的 `request_rate` 设为 `0`（未启用时间戳回放时生效）。实际并发量仍受模型配置的 `batch_size` 限制。原样运行该配置时会读取 `[0:8]`；如需指定 100 条，可使用没有预设范围的 GSM8K 配置：
+
+```bash
+ais_bench --models vllm_api_stream_chat --datasets gsm8k_gen_4_shot_cot_chat_prompt --mode perf --num-prompts 100 --request-rate 0
+```
 
 ## 通过自定义配置文件实现
 
@@ -761,6 +768,13 @@ ais_bench --models vllm_api_stream_chat --datasets demo_gsm8k_gen_4_shot_cot_cha
 | --- | --- |
 | [single_task_zh_cn.py](https://github.com/AISBench/benchmark/tree/master/ais_bench/configs/performance_benchmark/single_task_zh_cn.py) | 单任务测评 |
 | [multi_task_zh_cn.py](https://github.com/AISBench/benchmark/tree/master/ais_bench/configs/performance_benchmark/multi_task_zh_cn.py) | 多任务测评 |
+| [performance_qwen2_7b_sharegpt.py](https://github.com/AISBench/benchmark/blob/master/ais_bench/configs/performance_benchmark/performance_qwen2_7b_sharegpt.py) | ShareGPT 单任务 |
+| [performance_multi_dataset.py](https://github.com/AISBench/benchmark/blob/master/ais_bench/configs/performance_benchmark/performance_multi_dataset.py) | 多个数据集 |
+| [performance_multi_rate.py](https://github.com/AISBench/benchmark/blob/master/ais_bench/configs/performance_benchmark/performance_multi_rate.py) | 多个发送速率 |
+| [performance_multi_model.py](https://github.com/AISBench/benchmark/blob/master/ais_bench/configs/performance_benchmark/performance_multi_model.py) | 多个模型 |
+| [performance_synthetic.py](https://github.com/AISBench/benchmark/blob/master/ais_bench/configs/performance_benchmark/performance_synthetic.py) | 多种固定序列长度 |
+| [performance_seq_combinations.py](https://github.com/AISBench/benchmark/blob/master/ais_bench/configs/performance_benchmark/performance_seq_combinations.py) | 选择部分序列长度组合 |
+| [performance_fixed_request.py](https://github.com/AISBench/benchmark/blob/master/ais_bench/configs/performance_benchmark/performance_fixed_request.py) | 固定请求数并取消限速 |
 | [synthetic_gen_string_zh_cn.py](https://github.com/AISBench/benchmark/tree/master/ais_bench/configs/performance_benchmark/synthetic_gen_string_zh_cn.py) | 自定义序列长度测评 |
 | [multi_task_synthetic_zh_cn.py](https://github.com/AISBench/benchmark/tree/master/ais_bench/configs/performance_benchmark/multi_task_synthetic_zh_cn.py) | 自定义序列的多任务组合测评 |
 | [fixed_prompts_zh_cn.py](https://github.com/AISBench/benchmark/tree/master/ais_bench/configs/performance_benchmark/fixed_prompts_zh_cn.py) | 固定请求数测评 |

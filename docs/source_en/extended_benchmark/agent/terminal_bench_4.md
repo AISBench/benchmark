@@ -214,7 +214,7 @@ Before starting or resuming a manual DeepSeek run, run the following checks on t
 read -rsp "DeepSeek API key: " AIS_AGENT_API_KEY; echo
 export AIS_AGENT_API_KEY
 export API_BASE=https://api.deepseek.com/v1
-export MODEL=openai/deepseek-chat
+export MODEL=openai/deepseek-flash
 python3 -I "$TB4_DEP_DIR/run/probe_deepseek_balance.py" &&
     python3 -I "$TB4_DEP_DIR/run/probe_model_params.py" "$API_BASE" "$MODEL"
 ```
@@ -247,16 +247,16 @@ ais_bench /benchmark/ais_bench/configs/agent_example/harbor_agent_task.py --mode
 
 #### Configure the model inside the runtime
 
-Edit the matching `models` entry in `/benchmark/ais_bench/configs/agent_example/harbor_agent_task.py`. Match its `agent_name`, `model_names`, and `api_base` to the agent, model, and endpoint used on the command line. The following entry shows where to set the agent, endpoint, and mini-swe-agent overrides:
+Edit the matching `models` entry in `/benchmark/ais_bench/configs/agent_example/harbor_agent_task.py`. Match its `agent_name`, `model_names`, and `api_base` to the agent, model, and endpoint used on the command line. This entry uses the agent, model and endpoint from option A below. Supply the API key at the prompt when running the command.
 
 ```python
 models = [
     dict(
-        abbr="terminus-2",
-        agent_name="terminus-2",  # -a/--agent: Harbor agent name or module.path:ClassName
+        abbr="mini-swe-agent",
+        agent_name="mini-swe-agent",  # -a/--agent: Harbor agent name or module.path:ClassName
         # agent_import_path=None,  # --agent-import-path: custom agent class
-        model_names=["hosted_vllm/qwen3"],  # --model: deployed model name
-        api_base="http://0.0.0.0:8080/v1",  # --api-base: model service endpoint
+        model_names=["openai/deepseek-flash"],  # --model: deployed model name
+        api_base="https://api.deepseek.com/v1",  # --api-base: model service endpoint
         # api_key=None,  # --agent-api-key: model service key
         llm_kwargs={
             "config": {
@@ -303,7 +303,7 @@ Place `temperature`, `top_p`, `reasoning_effort`, and `max_tokens` in `config.mo
 ```bash
 read -rsp "Model API key: " AIS_AGENT_API_KEY; echo
 export API_BASE=https://api.deepseek.com/v1
-export MODEL=openai/deepseek-chat
+export MODEL=openai/deepseek-flash
 ais_bench /benchmark/ais_bench/configs/agent_example/harbor_agent_task.py --mode agent \
     -a mini-swe-agent \
     --model "$MODEL" \

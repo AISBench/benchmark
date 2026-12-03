@@ -221,7 +221,7 @@ python3 tests/run_tests.py plugins/prefix_cache/tests \
   --output test_reports/prefix_cache
 ```
 
-全量 CI（定时任务、手动全量运行或带 `force-full-ut` 标签的 PR）分别检查主仓库和插件的 `test_summary.txt`。失败用例必须为 0，Total 和 Line 覆盖率均须达到 80%，Branch 覆盖率须达到 60%。普通 PR 按改动行检查行覆盖率，当前阈值为 80%。逐文件报告见 `test_reports/htmlcov/index.html`。
+全量 CI（定时任务、手动全量运行或带 `force-full-ut` 标签的 PR）分别检查主仓库和插件的 `test_summary.txt`。失败用例必须为 0，Total 和 Line 覆盖率均须达到 80%，Branch 覆盖率须达到 60%。普通 PR 的主仓库单测按改动行检查行覆盖率，当前阈值为 80%。只要触发 `prefix_cache` 插件单测，就会对整个插件检查上述 Total、Line 和 Branch 门槛。逐文件报告见 `test_reports/htmlcov/index.html`。
 
 `PR Quality Gate` 要求新增行数不超过 1000、已关联 Issue、至少有一份正式 Review、所有行内检视意见已解决，并在模板中勾选 PR 类型。Feature 或新增超过 50 行的 Bugfix 还须包含 `tests/UT/` 变更。修复后可推送提交或评论 `/pr_check` 重新检查。
 

@@ -225,7 +225,7 @@ DooD 模式将 `MODE` 改为 `dood`，脚本会在宿主 daemon 构建镜像。D
 read -rsp "DeepSeek API key: " AIS_AGENT_API_KEY; echo
 export AIS_AGENT_API_KEY
 export API_BASE=https://api.deepseek.com/v1
-export MODEL=openai/deepseek-chat
+export MODEL=openai/deepseek-flash
 python3 -I "$TB4_DEP_DIR/run/probe_deepseek_balance.py" &&
     python3 -I "$TB4_DEP_DIR/run/probe_model_params.py" "$API_BASE" "$MODEL"
 ```
@@ -265,16 +265,16 @@ ais_bench /benchmark/ais_bench/configs/agent_example/harbor_agent_task.py --mode
 /benchmark/ais_bench/configs/agent_example/harbor_agent_task.py
 ```
 
-参考写法：
+以下配置与方式 A 使用相同的 agent、模型和服务地址。运行命令时按提示输入 API key。
 
 ```python
 models = [
     dict(
-        abbr="terminus-2",
-        agent_name="terminus-2",  # -a/--agent: harbor AgentName 或 module.path:ClassName
+        abbr="mini-swe-agent",
+        agent_name="mini-swe-agent",  # -a/--agent: harbor AgentName 或 module.path:ClassName
         # agent_import_path=None,  # 自定义 agent（module.path:ClassName）
-        model_names=["hosted_vllm/qwen3"],  # --model: 模型名称
-        api_base="http://0.0.0.0:8080/v1",  # --api-base: 模型服务 base url（统一语义）
+        model_names=["openai/deepseek-flash"],  # --model: 模型名称
+        api_base="https://api.deepseek.com/v1",  # --api-base: 模型服务 base url（统一语义）
         # api_key=None,            # --agent-api-key: 模型服务 API key
         llm_kwargs={  # LLM 调用参数，合并进 agent kwargs
             "config": {  # mini-swe-agent YAML 配置覆盖（写入容器后以 -c 传入）
@@ -331,7 +331,7 @@ models = [
 ```bash
 read -rsp "Model API key: " AIS_AGENT_API_KEY; echo
 export API_BASE=https://api.deepseek.com/v1
-export MODEL=openai/deepseek-chat
+export MODEL=openai/deepseek-flash
 ais_bench /benchmark/ais_bench/configs/agent_example/harbor_agent_task.py --mode agent \
     -a mini-swe-agent \
     --model "$MODEL" \

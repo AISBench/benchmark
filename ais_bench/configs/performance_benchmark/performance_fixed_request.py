@@ -9,7 +9,7 @@ with read_base():
     from ais_bench.benchmark.configs.models.vllm_api.vllm_api_stream_chat import models as vllm_api_stream_chat
 
 # Fixed Request Count Evaluation:
-# Method 1 (basic): pass `--num-prompts N` on the command line to read only the first N samples.
+# To use --num-prompts N, replace the assignment below with datasets[0]["reader_cfg"].pop("test_range", None).
 # Method 2 (advanced): control the sampling range flexibly via `reader_cfg.test_range`,
 # for example '[0:8]' reads the first 8 samples; '[10:20]' reads samples from index 10 to 20.
 datasets[0]['reader_cfg']['test_range'] = '[0:8]'
