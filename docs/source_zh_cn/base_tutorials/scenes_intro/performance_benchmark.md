@@ -749,7 +749,7 @@ ais_bench --models vllm_api_stream_chat --datasets demo_gsm8k_gen_4_shot_cot_cha
 
 #### 固定请求数并取消发送速率限制
 
-使用 `--num-prompts` 控制读取的样本数。需要取消发送速率限制时，可参照 [固定请求数测评配置](https://github.com/AISBench/benchmark/blob/master/ais_bench/configs/performance_benchmark/performance_fixed_request.py)，将模型的 `request_rate` 设为 `-1`。实际并发量仍受模型配置的 `batch_size` 限制。
+使用 `--num-prompts` 控制读取的样本数。需要取消发送速率限制时，可参照 [固定请求数测评配置](https://github.com/AISBench/benchmark/blob/master/ais_bench/configs/performance_benchmark/performance_fixed_request.py)，将模型的 `request_rate` 设为 `0`（未启用时间戳回放时生效）。实际并发量仍受模型配置的 `batch_size` 限制。
 
 ## 通过自定义配置文件实现
 

@@ -20,8 +20,8 @@ models[0]["host_port"] = 8080
 models[0]["max_out_len"] = 512
 models[0]["batch_size"] = 1
 # Fixed Request Count Performance Evaluation:
-# Set request_rate to -1 to send requests concurrently without rate limiting (max throughput).
-models[0]["request_rate"] = -1
+# Disable request pacing. batch_size still limits concurrency.
+models[0]["request_rate"] = 0
 models[0]["generation_kwargs"] = dict(temperature=0.01, ignore_eos=True)
 
 work_dir = "outputs/default/"

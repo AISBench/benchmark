@@ -741,7 +741,7 @@ The above command only performs inference on the first entry in the sample datas
 
 #### Fixed Request Count Performance Evaluation
 
-In some scenarios, the user wants to fix the total number of requests sent without limiting the sending rate, that is, to send requests at the maximum throughput. In this case, `request_rate` needs to be set to `-1`, indicating that requests are sent concurrently without rate limiting.
+Use `--num-prompts` to limit the number of samples. When timestamp replay is disabled, set `request_rate` to `0` to disable request pacing. The model configuration field `batch_size` still limits concurrency.
 
 ::::{tab-set}
 :::{tab-item} ⭐ Custom Configuration File
@@ -762,7 +762,7 @@ models[0]["host_ip"] = "localhost"
 models[0]["host_port"] = 8080
 models[0]["max_out_len"] = 512
 models[0]["batch_size"] = 1
-models[0]["request_rate"] = -1  # -1 indicates concurrent sending without rate limiting
+models[0]["request_rate"] = 0  # Disable request pacing
 models[0]["generation_kwargs"] = dict(temperature=0.01, ignore_eos=True)
 
 work_dir = "outputs/default/"
@@ -778,7 +778,7 @@ ais_bench ais_bench/configs/performance_benchmark/performance_fixed_request.py -
 :::{tab-item} Alternative: Command-Line Parameters
 
 ```bash
-ais_bench --models vllm_api_stream_chat --datasets demo_gsm8k_gen_4_shot_cot_chat_prompt --mode perf --num-prompts 100
+ais_bench --models vllm_api_stream_chat --datasets demo_gsm8k_gen_4_shot_cot_chat_prompt --mode perf --num-prompts 100 --request-rate 0
 ```
 
 :::
