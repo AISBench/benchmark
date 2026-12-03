@@ -83,25 +83,39 @@ jobs:
     if: needs.detect_changes.outputs.run_core == 'true'
     runs-on: [self-hosted, Linux, run]
     timeout-minutes: 20
+    env:
+      PIP_CONSTRAINT: ${{ github.workspace }}/requirements/smoke-constraints.txt
     steps:
       - name: Checkout code
         uses: actions/checkout@v2
+      - name: Create isolated UT environment
+        run: |
+          set -euo pipefail
+          UT_VENV="$RUNNER_TEMP/aisbench-ut-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          UT_PYTHON="$UT_VENV/bin/python"
+          echo "UT_VENV=$UT_VENV" >> "$GITHUB_ENV"
+          echo "UT_PYTHON=$UT_PYTHON" >> "$GITHUB_ENV"
+          python3 -m venv "$UT_VENV"
+          echo "$UT_VENV/bin" >> "$GITHUB_PATH"
+          "$UT_PYTHON" smoke_tests/scripts/prepare_env.py --check-venv
       - name: Prepare - Install benchmark
         run: |
-          pip3 install -e ./ -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com --use-pep517
-          pip3 install -r requirements/api.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
-          pip3 install -r requirements/extra.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
-          pip3 install -r requirements/datasets/bfcl_dependencies.txt --no-deps -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
-          pip3 install -r requirements/datasets/geometry3k.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
+          "$UT_PYTHON" -m pip install -c requirements/smoke-constraints.txt -e ./ -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com --use-pep517
+          "$UT_PYTHON" -m pip install -c requirements/smoke-constraints.txt -r requirements/api.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
+          "$UT_PYTHON" -m pip install -c requirements/smoke-constraints.txt -r requirements/extra.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
+          # Resolve BFCL metadata too: --no-deps omitted pathlib and hid pin conflicts.
+          "$UT_PYTHON" -m pip install -c requirements/smoke-constraints.txt -r requirements/datasets/bfcl_dependencies.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
+          "$UT_PYTHON" -m pip install -c requirements/smoke-constraints.txt -r requirements/datasets/geometry3k.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
       - name: Run Test
         run: |
-          pip3 install pytest pytest-cov pytest-xdist diff-cover -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
+          "$UT_PYTHON" -m pip install -c requirements/smoke-constraints.txt -r requirements/test.txt diff-cover -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
+          "$UT_PYTHON" -m pip check
           # 普通 PR 只校验改动行的增量覆盖率：关闭 pytest.ini 的全量 fail_under，
           # 仍生成覆盖率报告，测试失败仍会使本步骤失败；全量入口保留原阈值
           if [ "${{ needs.detect_changes.outputs.enforce_full_coverage }}" = "true" ]; then
-            python3 tests/run_tests.py tests/UT -p 16
+            "$UT_PYTHON" tests/run_tests.py tests/UT -p 16
           else
-            python3 tests/run_tests.py tests/UT -p 16 --cov-fail-under 0
+            "$UT_PYTHON" tests/run_tests.py tests/UT -p 16 --cov-fail-under 0
           fi
       - name: Check Result
         run: |
@@ -127,7 +141,7 @@ jobs:
             local name="$1"
             local actual="$2"
             local threshold="$3"
-            if python3 -c "exit(0 if float('${actual}') < ${threshold} else 1)"; then
+            if "$UT_PYTHON" -c "exit(0 if float('${actual}') < ${threshold} else 1)"; then
               echo "[ERROR] Code ${name} coverage is lower than ${threshold}%, current coverage is ${actual}%. "
               exit 1
             else
@@ -145,25 +159,27 @@ jobs:
             check_coverage "branch" "${branch_coverage}" 60
           else
             # PR 增量覆盖率：只校验本次改动行，阈值与 tests/pytest.ini 的 fail_under 保持一致
-            threshold=$(python3 -c "import configparser; parser = configparser.ConfigParser(); parser.read('tests/pytest.ini'); print(parser.get('coverage:report', 'fail_under', fallback='80'))")
+            threshold=$("$UT_PYTHON" -c "import configparser; parser = configparser.ConfigParser(); parser.read('tests/pytest.ini'); print(parser.get('coverage:report', 'fail_under', fallback='80'))")
             base_sha="${{ github.event.pull_request.base.sha }}"
             git fetch --no-tags --depth=1 origin "${base_sha}"
             echo "[INFO] Checking incremental coverage of changed lines, threshold ${threshold}%. "
-            diff-cover test_reports/coverage.xml \
+            "$UT_VENV/bin/diff-cover" test_reports/coverage.xml \
               --compare-branch="${base_sha}" \
               --diff-range-notation=.. \
               --fail-under="${threshold}"
           fi
-      - name:  Uninstall benchmark
+      - name: Remove isolated UT environment
         if: always()
+        shell: bash
         run: |
-          pip3 uninstall ais_bench_benchmark -y
-          if [ $? -ne 0 ]; then
-            echo "[ERROR] Uninstall benchmark failed. "
+          set -euo pipefail
+          expected="$(realpath -- "$RUNNER_TEMP")/aisbench-ut-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          venv_dir="$(realpath -m -- "${UT_VENV:-$expected}")"
+          if [[ "$venv_dir" != "$expected" || "$venv_dir" == "$(realpath -- "$RUNNER_TEMP")" ]]; then
+            echo "[ERROR] Refusing to clean an unexpected UT environment: $venv_dir"
             exit 1
-          else
-            echo "[INFO] Uninstall benchmark success. "
           fi
+          rm -rf -- "$venv_dir"
 
   prefix_cache_tests:
     name: prefix_cache_tests
@@ -171,21 +187,32 @@ jobs:
     if: needs.detect_changes.outputs.run_prefix_cache == 'true'
     runs-on: [self-hosted, Linux, run]
     timeout-minutes: 20
+    env:
+      PIP_CONSTRAINT: ${{ github.workspace }}/requirements/smoke-constraints.txt
     steps:
       - name: Checkout code
         uses: actions/checkout@v2
+      - name: Create isolated prefix environment
+        run: |
+          set -euo pipefail
+          PC_VENV="$RUNNER_TEMP/aisbench-prefix-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          PC_PYTHON="$PC_VENV/bin/python"
+          echo "PC_VENV=$PC_VENV" >> "$GITHUB_ENV"
+          echo "PC_PYTHON=$PC_PYTHON" >> "$GITHUB_ENV"
+          python3 -m venv "$PC_VENV"
+          echo "$PC_VENV/bin" >> "$GITHUB_PATH"
       - name: Prepare - Install benchmark and plugin
         run: |
-          pip3 install -e ./ -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com --use-pep517
-          pip3 install -r requirements/api.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
-          pip3 install -r requirements/extra.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
+          "$PC_PYTHON" -m pip install -c requirements/smoke-constraints.txt -e ./ -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com --use-pep517
+          "$PC_PYTHON" -m pip install -c requirements/smoke-constraints.txt -r requirements/api.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
+          "$PC_PYTHON" -m pip install -c requirements/smoke-constraints.txt -r requirements/extra.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
           # 安装 prefix_cache 插件（--no-deps：ais-bench-benchmark 已由上一步安装，
           # 插件测试通过注入 FakeTokenizer 不依赖 transformers）
-          pip3 install -e plugins/prefix_cache --no-deps -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com --use-pep517
+          "$PC_PYTHON" -m pip install -c requirements/smoke-constraints.txt -e plugins/prefix_cache --no-deps -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com --use-pep517
       - name: Run Prefix Cache Test
         run: |
-          pip3 install pytest pytest-cov pytest-xdist -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
-          python3 tests/run_tests.py plugins/prefix_cache/tests --source-dirs plugins/prefix_cache/ais_bench_prefix_cache --output test_reports/prefix_cache
+          "$PC_PYTHON" -m pip install -c requirements/smoke-constraints.txt -r requirements/test.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
+          "$PC_PYTHON" tests/run_tests.py plugins/prefix_cache/tests --source-dirs plugins/prefix_cache/ais_bench_prefix_cache --output test_reports/prefix_cache
       - name: Check Result
         run: |
           cur_dir=$(pwd)
@@ -206,43 +233,38 @@ jobs:
             echo "[INFO] All prefix cache test case passed. "
           fi
           pc_total_coverage=$(cat ${pc_summary_path} | grep "Total coverage" | cut -d' ' -f3 | tr -d '%')
-          if python3 -c "exit(0 if float('$pc_total_coverage') < 80 else 1)"; then
+          if "$PC_PYTHON" -c "exit(0 if float('$pc_total_coverage') < 80 else 1)"; then
             echo "[ERROR] Prefix cache code total coverage is lower than 80.0%, current coverage is ${pc_total_coverage}%. "
             exit 1
           else
             echo "[INFO] Prefix cache code total coverage is higher than 80.0%, current coverage is ${pc_total_coverage}%. "
           fi
           pc_line_coverage=$(cat ${pc_summary_path} | grep "Line coverage" | cut -d' ' -f3 | tr -d '%')
-          if python3 -c "exit(0 if float('$pc_line_coverage') < 80 else 1)"; then
+          if "$PC_PYTHON" -c "exit(0 if float('$pc_line_coverage') < 80 else 1)"; then
             echo "[ERROR] Prefix cache code line coverage is lower than 80.0%, current coverage is ${pc_line_coverage}%. "
             exit 1
           else
             echo "[INFO] Prefix cache code line coverage is higher than 80.0%, current coverage is ${pc_line_coverage}%. "
           fi
           pc_branch_coverage=$(cat ${pc_summary_path} | grep "Branch coverage" | cut -d' ' -f3 | tr -d '%')
-          if python3 -c "exit(0 if float('$pc_branch_coverage') < 60 else 1)"; then
+          if "$PC_PYTHON" -c "exit(0 if float('$pc_branch_coverage') < 60 else 1)"; then
             echo "[ERROR] Prefix cache code branch coverage is lower than 60.0%, current coverage is ${pc_branch_coverage}%. "
             exit 1
           else
             echo "[INFO] Prefix cache code branch coverage is higher than 60.0%, current coverage is ${pc_branch_coverage}%. "
           fi
-      - name:  Uninstall benchmark
+      - name: Remove isolated prefix environment
         if: always()
+        shell: bash
         run: |
-          pip3 uninstall ais_bench_benchmark -y
-          if [ $? -ne 0 ]; then
-            echo "[ERROR] Uninstall benchmark failed. "
+          set -euo pipefail
+          expected="$(realpath -- "$RUNNER_TEMP")/aisbench-prefix-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          venv_dir="$(realpath -m -- "${PC_VENV:-$expected}")"
+          if [[ "$venv_dir" != "$expected" || "$venv_dir" == "$(realpath -- "$RUNNER_TEMP")" ]]; then
+            echo "[ERROR] Refusing to clean an unexpected prefix environment: $venv_dir"
             exit 1
-          else
-            echo "[INFO] Uninstall benchmark success. "
           fi
-          pip3 uninstall ais-bench-prefix-cache -y
-          if [ $? -ne 0 ]; then
-            echo "[ERROR] Uninstall prefix cache plugin failed. "
-            exit 1
-          else
-            echo "[INFO] Uninstall prefix cache plugin success. "
-          fi
+          rm -rf -- "$venv_dir"
 
   skill_unit_tests:
     name: skill_unit_tests

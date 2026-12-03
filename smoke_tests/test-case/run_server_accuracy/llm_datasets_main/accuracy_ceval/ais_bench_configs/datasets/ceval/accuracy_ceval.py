@@ -1,4 +1,3 @@
-import random
 from mmengine.config import read_base
 
 with read_base():
@@ -7,4 +6,5 @@ with read_base():
 for i in ceval_datasets:
     i['reader_cfg']['test_range'] = '[0:10]'
  
-ceval_datasets = random.sample(ceval_datasets, 3)
+# Resolve stdlib at runtime: mmengine may classify it as lazy outside a venv.
+ceval_datasets = __import__('random').sample(ceval_datasets, 3)

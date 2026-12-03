@@ -18,7 +18,8 @@ filelock==3.29.7
 fsspec==2024.12.0
 genson==1.3.0
 google-api-core==2.25.1
-google-auth==2.40.3
+# google-genai 1.56.0 requires google-auth[requests]>=2.45.0.
+google-auth==2.45.0
 google-cloud-aiplatform==1.93.1
 google-cloud-storage==2.19.0
 googleapis-common-protos==1.70.0

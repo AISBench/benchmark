@@ -17,6 +17,8 @@
       "tests/**",
       ".github/**",
       "requirements/**",
+      "requirements.txt",
+      "tools/infer_serve_simulator/**",
       "docker/**",
       "smoke_tests/**",
       "setup.py",
