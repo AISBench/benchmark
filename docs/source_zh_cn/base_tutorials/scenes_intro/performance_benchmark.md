@@ -614,7 +614,7 @@ for idx, (request_count, input_range, output_range) in enumerate(
     datasets.append(ds)
 
 # 关键：按索引一一配对 models[i] 与 datasets[i]，避免笛卡尔积
-# 例如 models[0](batch_size=1) 仅与 datasets[0](input_range=(1,2)) 配对，而非与所有数据集交叉组合
+# 例如，models[0] 只与 datasets[0] 配对。该模型的 batch_size 为 1，该数据集的 input_range 为 (1, 2)。
 model_dataset_combinations = [
     dict(models=[models[idx]], datasets=[datasets[idx]])
     for idx in range(min(len(models), len(datasets)))

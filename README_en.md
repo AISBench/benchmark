@@ -2,8 +2,8 @@
   <br />
   <br />
 
-  # **AISBench Benchmark Tool**
-  #### A Testing Benchmark Tool for the Artificial Intelligence Field
+# **AISBench Benchmark Tool**
+#### A Testing Benchmark Tool for the Artificial Intelligence Field
   <!-- Use a separator line instead of a background -->
   ---
 
