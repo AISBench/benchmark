@@ -202,7 +202,7 @@ CI 会分别对主仓库与 `prefix_cache` 插件检查以下指标，任一未�
 CI 会按 PR 的改动路径选择实际执行的用例，规则维护在 `.github/ci/test_selection_map.json`：
 
 - 仅文档、注释或非代码资源：跳过 UT，聚合检查 `pr_run_test` 仍为通过；
-- 仅 `plugins/prefix_cache/**`：只跑插件测试；
+- 仅 `plugins/prefix_cache/**`：只跑插件测试；修改 `ais_bench/**`、`requirements/**`、`tests/run_tests.py`、`tests/pytest.ini` 或 `.github/**` 等插件共享路径时，插件测试也会一并执行；
 - 仅 `.agents/skills/<技能>/**`：只跑对应技能单测；
 - 命中 `ais_bench/**`、`tests/**`、工作流等核心路径，或出现映射表未覆盖的路径：回退全量 UT。
 

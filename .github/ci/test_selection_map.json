@@ -26,7 +26,13 @@
       ".coveragerc"
     ],
     "prefix_cache": [
-      "plugins/prefix_cache/**"
+      "plugins/prefix_cache/**",
+      "ais_bench/**",
+      "requirements/**",
+      "requirements.txt",
+      "tests/run_tests.py",
+      "tests/pytest.ini",
+      ".github/**"
     ],
     "ascend_skill": [
       ".agents/skills/ascend-llm-deploy-eval/**"

@@ -53,10 +53,24 @@ class TestTestPlanSelection(unittest.TestCase):
         self.assertFalse(result["run_devflow_skill"])
         self.assertFalse(result["run_core"])
 
-    def test_core_code_runs_full_unit_tests(self):
+    def test_core_code_runs_full_unit_tests_and_plugin_suite(self):
+        # The plugin imports ais_bench core and shares the runner/deps, so core
+        # changes must also exercise prefix_cache tests.
         result = self._plan(["ais_bench/benchmark/tasks/custom_tasks/harbor_task.py"])
         self.assertTrue(result["run_core"])
-        self.assertEqual(result["matched_suites"], ["core"])
+        self.assertTrue(result["run_prefix_cache"])
+        self.assertEqual(sorted(result["matched_suites"]), ["core", "prefix_cache"])
+
+    def test_shared_infrastructure_runs_plugin_suite(self):
+        for changed in (
+            "requirements/test.txt",
+            "requirements/smoke-constraints.txt",
+            "tests/run_tests.py",
+            "tests/pytest.ini",
+            ".github/workflows/run-ut-on-pr-py.yml",
+        ):
+            with self.subTest(changed=changed):
+                self.assertTrue(self._plan([changed])["run_prefix_cache"])
 
     def test_test_infrastructure_change_runs_full_unit_tests(self):
         result = self._plan(["tests/run_tests.py", "tests/pytest.ini"])

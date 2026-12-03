@@ -118,10 +118,52 @@ class SmokeWorkflowTest(unittest.TestCase):
         for changed_file in changed_files:
             with self.subTest(changed_file=changed_file):
                 self.assertTrue(planner.plan([changed_file], mapping)['run_core'])
+        # The plugin suite shares ais_bench, requirements, the runner and this
+        # workflow, so shared paths must also select prefix_cache tests.
+        for shared in (
+            'ais_bench/benchmark/registry.py',
+            'requirements/test.txt',
+            'tests/run_tests.py',
+            '.github/workflows/run-ut-on-pr-py.yml',
+        ):
+            with self.subTest(shared=shared):
+                self.assertTrue(planner.plan([shared], mapping)['run_prefix_cache'])
         # Docs-only changes skip the suites, while unmapped paths fall back to
         # the full unit-test suite on purpose.
         self.assertFalse(planner.plan(['docs/README.md'], mapping)['run_core'])
         self.assertTrue(planner.plan(['tools/unrelated.py'], mapping)['run_core'])
+
+    def test_workflow_guards_keep_concurrency_and_baseline_precise(self):
+        ut = yaml.safe_load((ROOT / '.github/workflows/run-ut-on-pr-py.yml').read_text(encoding='utf-8'))
+        triggers = ut.get('on', ut.get(True))
+        # workflow_dispatch is a full-run entry; no dead force_full input.
+        self.assertIsNone(triggers['workflow_dispatch'])
+        # Unrelated label events must not cancel the running UT run.
+        group = ut['concurrency']['group']
+        self.assertIn("github.event.action == 'labeled'", group)
+        self.assertIn('github.run_id', group)
+        plan = {step['name']: step for step in ut['jobs']['detect_changes']['steps']}['Compute test plan']['run']
+        # Exact label match via expression instead of shell interpolation.
+        self.assertIn("contains(github.event.pull_request.labels.*.name, 'force-full-ut')", plan)
+        self.assertNotIn('grep -qw', plan)
+        # Two-dot diffs use the merge commit's first parent.
+        self.assertIn('HEAD^1', plan)
+        self.assertIn('git rev-parse -q --verify HEAD^2', plan)
+        for job_name in ('detect_changes', 'core_unit_tests'):
+            checkout = next(step for step in ut['jobs'][job_name]['steps']
+                            if step.get('uses', '').startswith('actions/checkout'))
+            self.assertEqual(checkout['with']['fetch-depth'], 2)
+        core_check = {step['name']: step for step in ut['jobs']['core_unit_tests']['steps']}['Check Result']['run']
+        self.assertIn('HEAD^1', core_check)
+        self.assertIn('--diff-range-notation=..', core_check)
+
+    def test_prefix_job_keeps_isolation_parity(self):
+        ut = yaml.safe_load((ROOT / '.github/workflows/run-ut-on-pr-py.yml').read_text(encoding='utf-8'))
+        steps = {step['name']: step for step in ut['jobs']['prefix_cache_tests']['steps']}
+        self.assertIn('prepare_env.py --check-venv', steps['Create isolated prefix environment']['run'])
+        run = steps['Run Prefix Cache Test']['run']
+        self.assertLess(run.index('-m pip check'), run.index('tests/run_tests.py'))
+        self.assertIn('"$PC_PYTHON"', run)
 
     def test_scheduled_smoke_forces_full_workload_before_execution(self):
         step = STEPS['Force full workload for scheduled smoke']

@@ -4,7 +4,8 @@ name: run_ut_on_pr
 # - 每个 pull_request 都会触发本工作流，保证 required check 始终上报状态；
 #   实际执行哪些测试由 detect_changes 依据改动路径决定，规则见 .github/ci/test_selection_map.json。
 # - 仅文档/注释/非代码资源：跳过测试，聚合 job 仍然为绿色。
-# - 仅 plugins/prefix_cache/**：只跑插件测试。
+# - 仅 plugins/prefix_cache/**：只跑插件测试；修改 ais_bench/**、requirements/**、
+#   tests/run_tests.py、tests/pytest.ini 或工作流等共享路径时，插件测试也会一并执行。
 # - 仅 .agents/**：只跑对应技能单测。
 # - 命中 ais_bench/**、tests/** 等核心路径，或出现未映射路径：回退全量 UT。
 # - PR 采用增量覆盖率门禁（只校验改动行）；schedule / workflow_dispatch /
@@ -14,16 +15,12 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
-    inputs:
-      force_full:
-        description: 'Run the full unit tests and the full coverage gate'
-        type: boolean
-        default: true
   schedule:
     - cron:  '0 1 * * *'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # 非 force-full-ut 的标签事件使用独立并发组，避免取消正在执行的 UT run
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name != 'force-full-ut' && github.run_id || 'main' }}
   cancel-in-progress: true
 
 env:
@@ -46,31 +43,36 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v2
+        with:
+          # 保留合并提交的两个父提交，便于直接用 HEAD^1 作为 diff 基线
+          fetch-depth: 2
       - name: Compute test plan
         id: plan
         shell: bash
         run: |
           set -euo pipefail
-          labels="${{ join(github.event.pull_request.labels.*.name, ' ') }}"
           force_full="false"
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             force_full="true"
           fi
-          if [ "${{ github.event.inputs.force_full }}" = "true" ]; then
-            force_full="true"
-          fi
-          if echo " ${labels} " | grep -qw -- "force-full-ut"; then
+          # 用表达式精确匹配标签，避免 shell 插值与 no-force-full-ut 之类的误命中
+          if [ "${{ contains(github.event.pull_request.labels.*.name, 'force-full-ut') }}" = "true" ]; then
             force_full="true"
           fi
           echo "enforce_full_coverage=${force_full}" >> "$GITHUB_OUTPUT"
           if [ "${force_full}" = "true" ]; then
             python3 .github/scripts/ci_test_plan.py --full --github-output "$GITHUB_OUTPUT"
           else
-            base_sha="${{ github.event.pull_request.base.sha }}"
-            git fetch --no-tags --depth=1 origin "${base_sha}"
+            # 以合并提交的第一父提交（本次事件的基线）为准，避免 master 前进后
+            # 把他人提交混入本次 PR 的改动；冲突 PR 没有合并提交时回退到 base.sha
+            base_ref="HEAD^1"
+            if ! git rev-parse -q --verify HEAD^2 >/dev/null; then
+              base_ref="${{ github.event.pull_request.base.sha }}"
+              git fetch --no-tags --depth=1 origin "${base_ref}"
+            fi
             # --no-renames：重命名会拆成“删除旧路径 + 新增新路径”，
             # 避免只看到目标路径而漏掉原路径所属的测试套件
-            git diff --no-renames --name-only "${base_sha}" HEAD > changed_files.txt
+            git diff --no-renames --name-only "${base_ref}" HEAD > changed_files.txt
             cat changed_files.txt
             python3 .github/scripts/ci_test_plan.py \
               --changed-files changed_files.txt \
@@ -88,6 +90,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v2
+        with:
+          # 保留合并提交的两个父提交，便于直接用 HEAD^1 作为增量基线
+          fetch-depth: 2
       - name: Create isolated UT environment
         run: |
           set -euo pipefail
@@ -160,11 +165,16 @@ jobs:
           else
             # PR 增量覆盖率：只校验本次改动行，阈值与 tests/pytest.ini 的 fail_under 保持一致
             threshold=$("$UT_PYTHON" -c "import configparser; parser = configparser.ConfigParser(); parser.read('tests/pytest.ini'); print(parser.get('coverage:report', 'fail_under', fallback='80'))")
-            base_sha="${{ github.event.pull_request.base.sha }}"
-            git fetch --no-tags --depth=1 origin "${base_sha}"
+            # 与 detect_changes 一致：优先使用合并提交的第一父提交作为基线，
+            # 避免 master 前进后把他人提交的行计入本次增量
+            base_ref="HEAD^1"
+            if ! git rev-parse -q --verify HEAD^2 >/dev/null; then
+              base_ref="${{ github.event.pull_request.base.sha }}"
+              git fetch --no-tags --depth=1 origin "${base_ref}"
+            fi
             echo "[INFO] Checking incremental coverage of changed lines, threshold ${threshold}%. "
             "$UT_VENV/bin/diff-cover" test_reports/coverage.xml \
-              --compare-branch="${base_sha}" \
+              --compare-branch="${base_ref}" \
               --diff-range-notation=.. \
               --fail-under="${threshold}"
           fi
@@ -201,6 +211,7 @@ jobs:
           echo "PC_PYTHON=$PC_PYTHON" >> "$GITHUB_ENV"
           python3 -m venv "$PC_VENV"
           echo "$PC_VENV/bin" >> "$GITHUB_PATH"
+          "$PC_PYTHON" smoke_tests/scripts/prepare_env.py --check-venv
       - name: Prepare - Install benchmark and plugin
         run: |
           "$PC_PYTHON" -m pip install -c requirements/smoke-constraints.txt -e ./ -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com --use-pep517
@@ -212,6 +223,7 @@ jobs:
       - name: Run Prefix Cache Test
         run: |
           "$PC_PYTHON" -m pip install -c requirements/smoke-constraints.txt -r requirements/test.txt -i https://repo.huaweicloud.com/repository/pypi/simple --trusted-host repo.huaweicloud.com
+          "$PC_PYTHON" -m pip check
           "$PC_PYTHON" tests/run_tests.py plugins/prefix_cache/tests --source-dirs plugins/prefix_cache/ais_bench_prefix_cache --output test_reports/prefix_cache
       - name: Check Result
         run: |
