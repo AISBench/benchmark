@@ -9,4 +9,4 @@ script:
   start: run.sh
   end: clean.sh
 timeout: 60
-rank_size: 1
+rank_size: 3

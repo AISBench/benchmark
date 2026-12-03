@@ -43,7 +43,7 @@
     "engine_label_map": {},
     "timeout_seconds": 30,
     "api_key": "",
-    "poll_interval_seconds": 0.5
+    "poll_interval_seconds": 5.0
   },
   "validation": {"target_warning_pp": 10.0, "actual_warning_pp": 30.0},
   "aisbench": {
