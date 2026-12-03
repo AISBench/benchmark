@@ -17,7 +17,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 CONSTRAINTS = 'requirements/smoke-constraints.txt'
 WORKFLOW = yaml.safe_load((ROOT / '.github/workflows/run-ut-on-pr-py.yml').read_text(encoding='utf-8'))
-JOB = WORKFLOW['jobs']['pr_run_test']
+# The unit tests and their isolated environment live in core_unit_tests; prefix
+# cache tests moved to their own job and keep their own environment.
+JOB = WORKFLOW['jobs']['core_unit_tests']
 STEPS = {step['name']: step for step in JOB['steps']}
 
 
@@ -120,7 +122,7 @@ class DependencyPolicyTest(unittest.TestCase):
                     self.assertEqual(args[args.index('-c') + 1], CONSTRAINTS)
                 if 'tests/run_tests.py' in line or ' -c "exit(' in line:
                     self.assertTrue(line.strip().startswith(('"$UT_PYTHON"', 'if "$UT_PYTHON"')))
-        self.assertEqual(len(installs), 7)
+        self.assertEqual(len(installs), 6)
         bfcl = next(args for args in installs if 'requirements/datasets/bfcl_dependencies.txt' in args)
         self.assertNotIn('--no-deps', bfcl)
         run = STEPS['Run Test']['run']

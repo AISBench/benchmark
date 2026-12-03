@@ -1,5 +1,4 @@
 """Execute only local workflow result-check snippets, never a smoke install."""
-import fnmatch
 import importlib.util
 import os
 from pathlib import Path
@@ -73,24 +72,31 @@ class SmokeWorkflowTest(unittest.TestCase):
 
     def test_unit_test_job_installs_declared_simulator_dependencies(self):
         workflow = yaml.safe_load((ROOT / '.github/workflows/run-ut-on-pr-py.yml').read_text(encoding='utf-8'))
-        steps = workflow['jobs']['pr_run_test']['steps']
+        steps = workflow['jobs']['core_unit_tests']['steps']
         run_step = next(step for step in steps if step['name'] == 'Run Test')
         self.assertIn('-r requirements/test.txt', run_step['run'])
         self.assertIn('-r smoke-shared.txt', (ROOT / 'requirements/test.txt').read_text(encoding='utf-8'))
         self.assertIn('Flask', (ROOT / 'requirements/smoke-shared.txt').read_text(encoding='utf-8'))
 
     def test_shared_dependency_and_isolation_changes_trigger_ci(self):
+        # The smoke workflow keeps explicit path filters.
         triggers = WORKFLOW.get('on', WORKFLOW.get(True))
         paths = triggers['pull_request']['paths']
         for name in ('requirements/**', 'requirements.txt', 'tools/infer_serve_simulator/**'):
             self.assertIn(name, paths)
+
+        # The UT workflow always triggers so required checks are reported for
+        # every PR; the selection map decides which suites actually run.
         ut = yaml.safe_load((ROOT / '.github/workflows/run-ut-on-pr-py.yml').read_text(encoding='utf-8'))
         ut_triggers = ut.get('on', ut.get(True))
-        ut_paths = ut_triggers['pull_request']['paths']
-        self.assertIn('smoke_tests/**', ut_paths)
-        self.assertIn('tools/infer_serve_simulator/**', ut_paths)
-        # Representative single-file changes for these positive directory globs;
-        # fnmatch is sufficient here, not a complete GitHub paths implementation.
+        self.assertNotIn('paths', ut_triggers['pull_request'])
+
+        spec = importlib.util.spec_from_file_location('ci_test_plan', ROOT / '.github/scripts/ci_test_plan.py')
+        planner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(planner)
+        mapping = planner.load_mapping(ROOT / '.github/ci/test_selection_map.json')
+
+        # Representative single-file changes for these dependency/isolation paths.
         changed_files = (
             'smoke_tests/requirements.txt',
             'smoke_tests/scripts/prepare_env.py',
@@ -105,13 +111,17 @@ class SmokeWorkflowTest(unittest.TestCase):
             'tools/infer_serve_simulator/api/openai_api.py',
             'tools/infer_serve_simulator/flask_service.py',
             'tools/infer_serve_simulator/launch_service.sh',
+            'requirements/smoke-shared.txt',
+            'requirements/test.txt',
+            'requirements.txt',
         )
         for changed_file in changed_files:
             with self.subTest(changed_file=changed_file):
-                self.assertTrue(any(fnmatch.fnmatchcase(changed_file, pattern) for pattern in ut_paths))
-        for unrelated_file in ('docs/README.md', 'tools/unrelated.py', 'smoke_tests_other/run.py'):
-            with self.subTest(unrelated_file=unrelated_file):
-                self.assertFalse(any(fnmatch.fnmatchcase(unrelated_file, pattern) for pattern in ut_paths))
+                self.assertTrue(planner.plan([changed_file], mapping)['run_core'])
+        # Docs-only changes skip the suites, while unmapped paths fall back to
+        # the full unit-test suite on purpose.
+        self.assertFalse(planner.plan(['docs/README.md'], mapping)['run_core'])
+        self.assertTrue(planner.plan(['tools/unrelated.py'], mapping)['run_core'])
 
     def test_scheduled_smoke_forces_full_workload_before_execution(self):
         step = STEPS['Force full workload for scheduled smoke']
