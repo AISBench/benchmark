@@ -1,4 +1,5 @@
 
+import json
 import os
 import time
 from flask import Flask, jsonify, request, Response
@@ -10,8 +11,18 @@ import threading
 
 app = Flask(__name__)
 
+
+def _tracker_config():
+    """合并 api_config.yaml 与 AISBENCH_SIM_PREFIX_CACHE_CONFIG 的 JSON 覆盖。"""
+    config = load_yaml_config().get("prefix_cache", {})
+    override = os.environ.get("AISBENCH_SIM_PREFIX_CACHE_CONFIG")
+    if override:
+        config = {**config, **json.loads(override)}
+    return config
+
+
 # Prefix Cache 统计状态随服务进程存活；需以 PROCESS_NUM=1 启动才能得到全局一致的指标。
-configure_tracker(load_yaml_config().get("prefix_cache", {}))
+configure_tracker(_tracker_config())
 
 active_connections = 0
 

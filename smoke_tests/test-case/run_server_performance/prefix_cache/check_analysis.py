@@ -21,6 +21,9 @@ def main() -> int:
     parser.add_argument("--output-root", required=True, type=Path)
     parser.add_argument("--mode", required=True, choices=("cold", "warmup"))
     parser.add_argument("--warning-pp", type=float, default=20.0)
+    parser.add_argument("--expect-warning", action="append", default=[])
+    parser.add_argument("--expect-dps", type=int, default=0)
+    parser.add_argument("--expect-poll-count", type=int, default=None)
     parser.add_argument("--log", type=Path)
     args = parser.parse_args()
 
@@ -59,6 +62,28 @@ def main() -> int:
             errors.append(
                 "warmup 用例实际命中率低于理论值超过阈值: "
                 f"signed_difference_pp={signed}, threshold_pp={args.warning_pp}"
+            )
+
+    if args.expect_dps:
+        by_dp = (analysis.get("actual") or {}).get("by_dp") or {}
+        expected = {str(rank) for rank in range(args.expect_dps)}
+        if set(by_dp) != expected:
+            errors.append(f"actual.by_dp={sorted(by_dp)}，预期 {sorted(expected)}")
+        ranks = (analysis.get("runtime") or {}).get("precheck", {}).get("ranks")
+        if ranks is not None and sorted(ranks) != list(range(args.expect_dps)):
+            errors.append(f"runtime.precheck.ranks={ranks}，预期 {list(range(args.expect_dps))}")
+
+    warning_codes = {item.get("code") for item in analysis.get("warnings") or []}
+    for code in args.expect_warning:
+        if code not in warning_codes:
+            errors.append(f"warnings 缺少 {code}，实际 {sorted(warning_codes)}")
+
+    if args.expect_poll_count is not None:
+        polling = (analysis.get("runtime") or {}).get("kv_cache_polling") or {}
+        if polling.get("count") != args.expect_poll_count:
+            errors.append(
+                f"runtime.kv_cache_polling.count={polling.get('count')}，"
+                f"预期 {args.expect_poll_count}"
             )
 
     if args.log is not None:

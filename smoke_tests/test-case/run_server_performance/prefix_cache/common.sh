@@ -54,6 +54,8 @@ run_prefix_cache_case() {
     local case_dir=$1
     local case_output=$2
     local mode=$3
+    shift 3
+    local check_args=("$@")
     local run_id
     run_id=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["run"]["run_id"])' \
         "${case_dir}/scenario.json") || return 1
@@ -98,6 +100,6 @@ run_prefix_cache_case() {
     run_log=$(find "${case_output}/outputs" -path '*/log/*.run.log' | sort | tail -n 1)
     python3 "${PREFIX_CACHE_GROUP_DIR}/check_analysis.py" \
         --output-root "${case_output}/outputs" --mode "${mode}" \
-        --warning-pp "${warning_pp}" --log "${run_log}" || return 1
+        --warning-pp "${warning_pp}" --log "${run_log}" "${check_args[@]}" || return 1
     return 0
 }
