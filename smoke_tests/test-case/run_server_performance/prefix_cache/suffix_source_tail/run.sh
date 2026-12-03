@@ -16,7 +16,8 @@ SCENARIO="${CASE_OUT}/scenario.runtime.json"
 
 build_scenario_file "${SCENARIO}" "${CASE_OUT}/outputs/run" \
     --set 'requests.count=4' \
-    --set 'requests.input_length={"mode":"fixed","value":96}' \
+    --set 'requests.input_length={"mode":"fixed","value":128}' \
+    --set 'prefix_cache.target_hit_rate=0.2' \
     --set 'corpus.selection={"mode":"indices","values":[0]}' \
     --set 'corpus.suffix_mode="source_tail"' || exit $ret_failed
 MANIFEST=$(prepare_offline "${SCENARIO}" "${CASE_OUT}") || exit $ret_failed
