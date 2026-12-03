@@ -166,9 +166,6 @@ echo "[profile] AISBENCH_SMOKE_FAST=$AISBENCH_SMOKE_FAST (0 restores original wo
 echo "[timing] persistent history: $AISBENCH_SMOKE_HISTORY_PATH"
 cd "$REPO_PATH" || exit $ret_failed
 
-# Prefix Cache 冒烟用例依赖插件提供的 CLI 与 AISBench 配置入口；--no-deps 复用已装依赖。
-"$AISBENCH_SMOKE_PYTHON" -m pip install -e ./plugins/prefix_cache --no-deps || exit $ret_failed
-
 ## 数据集放置
 target_directory="$REPO_PATH/ais_bench/datasets"
 

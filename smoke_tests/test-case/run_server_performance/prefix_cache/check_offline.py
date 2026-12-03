@@ -94,6 +94,9 @@ def check_negative(args, errors: list[str]) -> None:
 
 def check_order(args, errors: list[str]) -> None:
     rows = _rows(Path(args.full))
+    if not rows:
+        errors.append("full.jsonl 为空")
+        return
     lanes: dict[tuple, list[dict]] = {}
     for row in rows:
         lanes.setdefault((row.get("group_id"), row.get("dp_rank")), []).append(row)
@@ -101,6 +104,7 @@ def check_order(args, errors: list[str]) -> None:
         items.sort(key=lambda item: item.get("lane_sequence") or 0)
         last_seq = -1
         last_watermark = -1
+        last_input = -1
         for item in items:
             seq = item.get("lane_sequence")
             if seq is None or seq <= last_seq:
@@ -112,11 +116,48 @@ def check_order(args, errors: list[str]) -> None:
                 errors.append(f"lane {lane} watermark_after 回落: {watermark} < {last_watermark}")
                 break
             last_watermark = watermark
+            # input_len_asc 的核心契约：同一 lane 内输入长度非递减。
+            input_tokens = item.get("target_input_tokens") or 0
+            if input_tokens < last_input:
+                errors.append(
+                    f"lane {lane} target_input_tokens 未按 input_len_asc 升序: "
+                    f"{input_tokens} < {last_input}"
+                )
+                break
+            last_input = input_tokens
+
+
+def check_groups(args, errors: list[str]) -> None:
+    """校验 groups_overrides 用例：权重分配与组级覆盖确实生效。"""
+    rows = _rows(Path(args.full))
+    if not rows:
+        errors.append("full.jsonl 为空")
+        return
+    counts = {"group-0": 3, "group-1": 2, "group-2": 1}
+    seen = {group: 0 for group in counts}
+    for index, row in enumerate(rows):
+        group = row.get("group_id")
+        if group not in counts:
+            errors.append(f"full 行 {index} 出现未知 group_id={group!r}")
+            continue
+        seen[group] += 1
+        if group == "group-0" and row.get("target_input_tokens") != 96:
+            errors.append(
+                f"group-0 覆盖未生效: target_input_tokens={row.get('target_input_tokens')}, 预期 96"
+            )
+        if group == "group-1" and row.get("max_tokens") != 12:
+            errors.append(f"group-1 覆盖未生效: max_tokens={row.get('max_tokens')}, 预期 12")
+        if group == "group-2":
+            indices = set(row.get("gsm_indices") or [])
+            if not indices or not indices.issubset({0, 1}):
+                errors.append(f"group-2 corpus_selection 未生效: gsm_indices={sorted(indices)}")
+    if seen != counts:
+        errors.append(f"组权重分配不符: 实际 {seen}, 预期 {counts}")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("kind", choices=("inspect", "prepare", "analyze", "negative", "order", "suffix"))
+    parser.add_argument("kind", choices=("inspect", "prepare", "analyze", "negative", "order", "suffix", "groups"))
     parser.add_argument("--json", type=Path)
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--analysis", type=Path)
@@ -144,6 +185,7 @@ def main() -> int:
         "negative": check_negative,
         "order": check_order,
         "suffix": check_prepare,
+        "groups": check_groups,
     }[args.kind]
     handler(args, errors)
 

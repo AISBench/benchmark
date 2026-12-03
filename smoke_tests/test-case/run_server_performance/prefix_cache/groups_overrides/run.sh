@@ -18,8 +18,10 @@ build_scenario_file "${SCENARIO}" "${CASE_OUT}/outputs/run" \
     --set 'requests.input_length={"mode":"range","ranges":[{"min":64,"max":128,"count":6}]}' \
     --set 'prefix_cache.groups.count=3' \
     --set 'prefix_cache.groups.assignment={"mode":"weights","weights":[0.5,0.3,0.2]}' \
-    --set 'prefix_cache.groups.overrides={"group-0":{"input_length":{"mode":"fixed","value":96}},"group-1":{"output_length":{"mode":"fixed","value":8}},"group-2":{"corpus_selection":{"mode":"indices","values":[0,1]}}}' || exit $ret_failed
+    --set 'prefix_cache.groups.overrides={"group-0":{"input_length":{"mode":"fixed","value":96}},"group-1":{"output_length":{"mode":"fixed","value":12}},"group-2":{"corpus_selection":{"mode":"indices","values":[0,1]}}}' || exit $ret_failed
 MANIFEST=$(prepare_offline "${SCENARIO}" "${CASE_OUT}") || exit $ret_failed
 python3 "${GROUP_DIR}/check_offline.py" prepare \
     --manifest "${MANIFEST}" --rows 6 --groups 3 || exit $ret_failed
+python3 "${GROUP_DIR}/check_offline.py" groups \
+    --full "$(latest_artifact "${CASE_OUT}/outputs" '*.full.jsonl')" || exit $ret_failed
 exit $ret_ok

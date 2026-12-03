@@ -6,6 +6,8 @@ PREFIX_CACHE_GROUP_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 PREFIX_CACHE_BASE_SCENARIO="${PREFIX_CACHE_GROUP_DIR}/scenarios/base_text.json"
 PREFIX_CACHE_CORPUS="${PREFIX_CACHE_CORPUS:-${PREFIX_CACHE_GROUP_DIR}/corpus/gsm8k_smoke.jsonl}"
 
+: "${AISBENCH_SMOKE_MODEL_PATH:?请通过 smoke_tests/scripts/run_steps.sh 运行，或显式导出 AISBENCH_SMOKE_MODEL_PATH}"
+
 build_scenario_file() {
     # 用法：build_scenario_file <out> <output_dir> [--set PATH=JSON ...]
     local out=$1

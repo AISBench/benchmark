@@ -7,6 +7,13 @@ PREFIX_CACHE_GROUP_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 PREFIX_CACHE_SIM_PID=""
 PREFIX_CACHE_SIM_PORT=""
 
+# 用例前置：模型词表路径由 run_steps.sh 导出；直接跑 run.sh 时给出显式提示，
+# 避免把空串传给 AutoTokenizer.from_pretrained 后报难以定位的错误。
+: "${AISBENCH_SMOKE_MODEL_PATH:?请通过 smoke_tests/scripts/run_steps.sh 运行，或显式导出 AISBENCH_SMOKE_MODEL_PATH}"
+if [ -z "${AISBENCH_SIM_PREFIX_CACHE_CONFIG:-}" ]; then
+    export AISBENCH_SIM_PREFIX_CACHE_CONFIG='{"enabled":true}'
+fi
+
 _find_free_port() {
     python3 - <<'PY'
 import socket
@@ -20,25 +27,37 @@ PY
 
 start_prefix_cache_simulator() {
     # Prefix Cache 统计状态保存在进程内，必须单 worker 启动才能得到全局一致指标。
+    # bind->close->gunicorn 之间存在端口竞态，失败时换端口重试。
     local log_file=$1
-    PREFIX_CACHE_SIM_PORT=$(_find_free_port) || return 1
-    PYTHONPATH="${PREFIX_CACHE_SIM_DIR}${PYTHONPATH:+:${PYTHONPATH}}" \
-        gunicorn -w=1 -b="127.0.0.1:${PREFIX_CACHE_SIM_PORT}" \
-        flask_service:app --worker-class gevent --chdir "${PREFIX_CACHE_SIM_DIR}" \
-        >"${log_file}" 2>&1 &
-    PREFIX_CACHE_SIM_PID=$!
-    local attempt
-    for attempt in $(seq 1 30); do
-        if curl -s --noproxy '*' "http://127.0.0.1:${PREFIX_CACHE_SIM_PORT}/active_connections" >/dev/null; then
-            return 0
+    : >"${log_file}"
+    local attempt wait
+    for attempt in 1 2 3; do
+        PREFIX_CACHE_SIM_PORT=$(_find_free_port) || return 1
+        PYTHONPATH="${PREFIX_CACHE_SIM_DIR}${PYTHONPATH:+:${PYTHONPATH}}" \
+            gunicorn -w=1 -b="127.0.0.1:${PREFIX_CACHE_SIM_PORT}" \
+            flask_service:app --worker-class gevent --chdir "${PREFIX_CACHE_SIM_DIR}" \
+            >>"${log_file}" 2>&1 &
+        PREFIX_CACHE_SIM_PID=$!
+        for wait in $(seq 1 30); do
+            if curl -s --noproxy '*' "http://127.0.0.1:${PREFIX_CACHE_SIM_PORT}/active_connections" >/dev/null; then
+                return 0
+            fi
+            if ! kill -0 "${PREFIX_CACHE_SIM_PID}" 2>/dev/null; then
+                echo "[WARNING] 模拟器在端口 ${PREFIX_CACHE_SIM_PORT} 提前退出，重试 ${attempt}/3"
+                break
+            fi
+            sleep 0.5
+        done
+        if kill -0 "${PREFIX_CACHE_SIM_PID}" 2>/dev/null; then
+            echo "[WARNING] 模拟器在端口 ${PREFIX_CACHE_SIM_PORT} 启动超时，重试 ${attempt}/3"
+            kill "${PREFIX_CACHE_SIM_PID}" 2>/dev/null
+            wait "${PREFIX_CACHE_SIM_PID}" 2>/dev/null
         fi
-        if ! kill -0 "${PREFIX_CACHE_SIM_PID}" 2>/dev/null; then
-            echo "[ERROR] 模拟器提前退出，日志：${log_file}"
-            return 1
-        fi
-        sleep 0.5
+        PREFIX_CACHE_SIM_PID=""
+        sleep 0.2
     done
-    echo "[ERROR] 模拟器启动超时，日志：${log_file}"
+    echo "[ERROR] 模拟器启动失败，日志：${log_file}"
+    tail -n 5 "${log_file}" 2>/dev/null
     return 1
 }
 

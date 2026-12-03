@@ -50,7 +50,7 @@ metrics:
 
 # Prefix Cache 模拟配置（配合 plugins/prefix_cache 冒烟用例）
 prefix_cache:
-  enabled: True          # 是否统计前缀缓存并暴露指标
+  enabled: False         # 默认关闭；前缀缓存用例通过 AISBENCH_SIM_PREFIX_CACHE_CONFIG 显式开启
   block_size: 16         # 缓存块大小（词/字符），应与场景 tokenizer.block_size 一致
   num_blocks: 1024       # 每个引擎的缓存块上限，超出后按 LRU 淘汰
   engine_labels:         # 按 DP rank 顺序给出 engine 标签，需覆盖场景 service.dp_size
@@ -85,7 +85,15 @@ engine 的缓存块集合，并在 `/metrics` 中追加以下指标（`engine` �
 `PROCESS_NUM=1` 启动模拟器；`smoke_tests/test-case/run_server_performance/prefix_cache/`
 下的用例会自行为每个用例启动一个单 worker 实例。
 
-## 支持的API列表
+## 启动服务
+```shell
+bash launch_service.sh
+```
+
+> 断言 Prefix Cache 指标前，请先把 `config.sh` 的 `PROCESS_NUM` 改为 `1`（或直接使用
+> 单 worker 启动命令）。`run_steps.sh` 默认写入 `PROCESS_NUM=4`，其启动的共享服务只用于
+> 其他冒烟用例；prefix cache 用例会自建单 worker 实例。
+
 |api类型|endpoint子服务|备注|
 |----|-----|----|
 |openai chat text|v1/chat/completions||

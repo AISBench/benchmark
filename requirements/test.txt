@@ -5,6 +5,7 @@ pytest-xdist>=3.0.0
 pytest-html>=3.0.0
 pytest-mock>=3.10.0
 coverage>=7.0.0
+flask
 
 # Model-free smoke framework and simulator regressions
 -r smoke-shared.txt

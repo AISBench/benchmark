@@ -12,12 +12,16 @@ single worker (``PROCESS_NUM=1``) when Prefix Cache metrics are asserted.
 from __future__ import annotations
 
 import hashlib
+import json
+import logging
 import threading
 from collections import OrderedDict
 from typing import Any, Iterable
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_CONFIG: dict[str, Any] = {
-    "enabled": True,
+    "enabled": False,
     "block_size": 16,
     "num_blocks": 1024,
     "engine_labels": ["engine-0"],
@@ -35,6 +39,22 @@ def _positive_int(value: Any, default: int) -> int:
     return parsed if parsed > 0 else default
 
 
+def _bool_value(value: Any, default: bool = False) -> bool:
+    """Parse booleans explicitly so quoted YAML ``"false"`` stays false."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in {"1", "true", "yes", "on"}:
+            return True
+        if lowered in {"0", "false", "no", "off", ""}:
+            return False
+    return default
+
+
+
 class _EngineState:
     """Per-engine cache blocks and cumulative counters."""
 
@@ -50,7 +70,7 @@ class PrefixCacheTracker:
     def __init__(self, config: dict[str, Any] | None = None) -> None:
         merged = dict(DEFAULT_CONFIG)
         merged.update(config or {})
-        self.enabled = bool(merged.get("enabled", True))
+        self.enabled = _bool_value(merged.get("enabled"), False)
         self.block_size = _positive_int(merged.get("block_size"), 16)
         self.num_blocks = _positive_int(merged.get("num_blocks"), 1024)
         labels = merged.get("engine_labels") or ["engine-0"]
@@ -60,6 +80,7 @@ class PrefixCacheTracker:
         self.token_mode = str(merged.get("token_mode", "whitespace"))
         self.chars_per_token = _positive_int(merged.get("chars_per_token"), 4)
         self._engines: dict[str, _EngineState] = {}
+        self._extra_labels: set[str] = set()
         self._lock = threading.Lock()
 
     # -- accounting -----------------------------------------------------
@@ -82,7 +103,19 @@ class PrefixCacheTracker:
             label = self.engine_labels[rank]
         else:
             label = f"engine-{rank}"
+            if label not in self._extra_labels:
+                logger.warning(
+                    "prefix cache rank %d exceeds engine_labels %s; reporting %s in /metrics",
+                    rank, self.engine_labels, label,
+                )
+                self._extra_labels.add(label)
         return self._engines.setdefault(label, _EngineState())
+
+    @staticmethod
+    def _block_key(parent: str, block: list[str]) -> str:
+        """Hash a block with a length-prefixed encoding to avoid split ambiguity."""
+        body = "".join(f"{len(token)}:{token}" for token in block)
+        return hashlib.sha256(f"{parent}\x1f{len(block)}\x1f{body}".encode("utf-8")).hexdigest()
 
     def record(self, prompt: Any, rank: int = 0) -> None:
         """Account one prompt against the engine selected by ``rank``."""
@@ -97,9 +130,7 @@ class PrefixCacheTracker:
             parent = ""
             for block in blocks:
                 engine.queries += 1
-                key = hashlib.sha256(
-                    (parent + "\x1f" + " ".join(block)).encode("utf-8")
-                ).hexdigest()
+                key = self._block_key(parent, block)
                 parent = key
                 if chained and key in engine.cache:
                     engine.hits += 1
@@ -108,6 +139,9 @@ class PrefixCacheTracker:
                 # A miss breaks the chain: later blocks are cached but not hits.
                 chained = False
                 engine.cache[key] = None
+                # A stale child may already exist; overwriting keeps its old LRU
+                # position, so move it to the MRU end explicitly.
+                engine.cache.move_to_end(key)
                 if len(engine.cache) > self.num_blocks:
                     engine.cache.popitem(last=False)
 
@@ -122,11 +156,14 @@ class PrefixCacheTracker:
         if not self.enabled:
             return ""
         with self._lock:
+            labels = list(self.engine_labels) + sorted(
+                self._extra_labels - set(self.engine_labels)
+            )
             lines = [
                 "# HELP vllm:prefix_cache_queries_total Number of prefix cache queries.",
                 "# TYPE vllm:prefix_cache_queries_total counter",
             ]
-            for label in self.engine_labels:
+            for label in labels:
                 state = self._engines.get(label)
                 lines.append(
                     f'vllm:prefix_cache_queries_total{{engine="{label}"}} '
@@ -136,7 +173,7 @@ class PrefixCacheTracker:
                 "# HELP vllm:prefix_cache_hits_total Number of prefix cache hits.",
                 "# TYPE vllm:prefix_cache_hits_total counter",
             ])
-            for label in self.engine_labels:
+            for label in labels:
                 state = self._engines.get(label)
                 lines.append(
                     f'vllm:prefix_cache_hits_total{{engine="{label}"}} '
@@ -146,7 +183,7 @@ class PrefixCacheTracker:
                 "# HELP vllm:kv_cache_usage_perc KV cache usage percentage.",
                 "# TYPE vllm:kv_cache_usage_perc gauge",
             ])
-            for label in self.engine_labels:
+            for label in labels:
                 state = self._engines.get(label)
                 used = len(state.cache) if state else 0
                 lines.append(

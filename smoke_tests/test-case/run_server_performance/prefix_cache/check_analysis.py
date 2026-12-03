@@ -50,8 +50,18 @@ def main() -> int:
     hit_rate = actual.get("global_hit_rate")
     if queries <= 0:
         errors.append("actual.global_queries 必须大于 0")
+    baseline = (analysis.get("runtime") or {}).get("metrics_baseline") or {}
+    baseline_by_dp = baseline.get("by_dp") or {}
     if args.mode == "cold" and not (hit_rate or 0) > 0:
         errors.append(f"cold 用例 actual.global_hit_rate={hit_rate}，预期大于 0")
+    if args.mode == "cold":
+        # reset 后基线缓存必须为空；否则 reset 未真正生效。
+        for rank, row in baseline_by_dp.items():
+            if (row.get("kv_cache_usage") or 0) != 0:
+                errors.append(
+                    f"cold 用例 reset 后 baseline DP {rank} kv_cache_usage="
+                    f"{row.get('kv_cache_usage')}，预期 0"
+                )
     if args.mode == "warmup":
         signed = analysis.get("theory_actual_signed_difference_pp")
         if (hit_rate or 0) <= 0:
@@ -63,12 +73,21 @@ def main() -> int:
                 "warmup 用例实际命中率低于理论值超过阈值: "
                 f"signed_difference_pp={signed}, threshold_pp={args.warning_pp}"
             )
+        # reset 之后 counters 归零，baseline 的 queries 只可能来自 warmup 请求。
+        for rank, row in baseline_by_dp.items():
+            if (row.get("queries") or 0) <= 0:
+                errors.append(
+                    f"warmup 用例 baseline DP {rank} queries 为 0，预热请求未生效"
+                )
 
     if args.expect_dps:
         by_dp = (analysis.get("actual") or {}).get("by_dp") or {}
         expected = {str(rank) for rank in range(args.expect_dps)}
         if set(by_dp) != expected:
             errors.append(f"actual.by_dp={sorted(by_dp)}，预期 {sorted(expected)}")
+        for rank in sorted(expected):
+            if (by_dp.get(rank, {}).get("queries") or 0) <= 0:
+                errors.append(f"actual.by_dp[{rank}].queries 为 0，多 DP 路由未生效")
         ranks = (analysis.get("runtime") or {}).get("precheck", {}).get("ranks")
         if ranks is not None and sorted(ranks) != list(range(args.expect_dps)):
             errors.append(f"runtime.precheck.ranks={ranks}，预期 {list(range(args.expect_dps))}")

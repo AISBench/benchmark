@@ -101,6 +101,34 @@ class TestPrefixCacheTracker(unittest.TestCase):
             tracker.metrics_text(),
         )
 
+    def test_quoted_false_enabled_is_parsed_as_disabled(self):
+        self.assertFalse(prefix_cache_state.PrefixCacheTracker({"enabled": "false"}).enabled)
+        self.assertTrue(prefix_cache_state.PrefixCacheTracker({"enabled": "true"}).enabled)
+
+    def test_block_key_disambiguates_char_blocks(self):
+        left = prefix_cache_state.PrefixCacheTracker._block_key("", ["a ", "b"])
+        right = prefix_cache_state.PrefixCacheTracker._block_key("", ["a", " b"])
+        self.assertNotEqual(left, right)
+
+    def test_out_of_range_rank_is_reported_in_metrics(self):
+        tracker = self.make_tracker(engine_labels=["engine-0"])
+        tracker.record(prompt(8), 3)
+        self.assertIn(
+            'vllm:prefix_cache_queries_total{engine="engine-3"} 2.0',
+            tracker.metrics_text(),
+        )
+
+    def test_miss_on_existing_block_moves_it_to_mru(self):
+        tracker = self.make_tracker(block_size=2, num_blocks=2)
+        tracker.record("a b c d", 0)
+        first = prefix_cache_state.PrefixCacheTracker._block_key("", ["a", "b"])
+        second = prefix_cache_state.PrefixCacheTracker._block_key(first, ["c", "d"])
+        engine = tracker._engines["engine-0"]
+        # 构造“父块已淘汰、子块仍在”的陈旧状态。
+        del engine.cache[first]
+        tracker.record("a b c d", 0)
+        self.assertEqual(list(engine.cache)[-1], second)
+
 
 if __name__ == "__main__":
     unittest.main()
