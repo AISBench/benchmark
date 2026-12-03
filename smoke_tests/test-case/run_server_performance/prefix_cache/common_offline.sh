@@ -30,7 +30,7 @@ prepare_offline() {
     # 用法：prepare_offline <scenario> <case_output>，成功时在 stdout 输出 manifest 路径
     local scenario=$1
     local case_output=$2
-    python3 -m ais_bench_prefix_cache.cli prepare --scenario "${scenario}" \
+    python3 -m ais_bench_prefix_cache.cli prepare --scenario "${scenario}" --mode text \
         >"${case_output}/prepare.json" || return 1
     local manifest
     manifest=$(latest_artifact "${case_output}/outputs" '*.manifest.json')

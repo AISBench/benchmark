@@ -16,7 +16,7 @@ SCENARIO="${CASE_OUT}/scenario.runtime.json"
 build_scenario_file "${SCENARIO}" "${CASE_OUT}/outputs/run" \
     --set 'requests.input_length={"mode":"fixed","value":16}' \
     --set 'prefix_cache.minimum_non_shared_length=32' || exit $ret_failed
-python3 -m ais_bench_prefix_cache.cli prepare --scenario "${SCENARIO}" \
+python3 -m ais_bench_prefix_cache.cli prepare --scenario "${SCENARIO}" --mode text \
     >"${CASE_OUT}/stdout.txt" 2>"${CASE_OUT}/stderr.txt"
 code=$?
 python3 "${GROUP_DIR}/check_offline.py" negative \

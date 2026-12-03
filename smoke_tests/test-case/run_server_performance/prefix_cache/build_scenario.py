@@ -49,7 +49,9 @@ def main() -> int:
     scenario["aisbench"]["config"] = args.config
     scenario["service"]["inference_url"] = f"{base_url}/v1/completions"
     scenario["service"]["metrics_url"] = f"{base_url}/metrics"
-    scenario["service"]["reset_url"] = f"{base_url}/reset_prefix_cache"
+    # reset_url 为 null 表示显式禁用 reset（配合 assume_empty_cache），不要改写。
+    if scenario["service"].get("reset_url"):
+        scenario["service"]["reset_url"] = f"{base_url}/reset_prefix_cache"
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(scenario, indent=2) + "\n", encoding="utf-8")
     return 0
