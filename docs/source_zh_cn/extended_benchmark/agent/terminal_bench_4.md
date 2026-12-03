@@ -275,7 +275,7 @@ models = [
         # agent_import_path=None,  # 自定义 agent（module.path:ClassName）
         model_names=["hosted_vllm/qwen3"],  # --model: 模型名称
         api_base="http://0.0.0.0:8080/v1",  # --api-base: 模型服务 base url（统一语义）
-        # api_key=None,            # --api-key: 模型服务 API key
+        # api_key=None,            # --agent-api-key: 模型服务 API key
         llm_kwargs={  # LLM 调用参数，合并进 agent kwargs
             "config": {  # mini-swe-agent YAML 配置覆盖（写入容器后以 -c 传入）
                 "model": {
@@ -303,7 +303,7 @@ models = [
         # agent_env=None,          # --ae/--agent-env: 传递给 agent 的环境变量
         # ---- 以下为可选的高级 agent 参数（均有对应 CLI 或配置项）----
         # deps_path=None,          # --agent-deps: 离线 agent 依赖包路径
-        # n_concurrent=None,       # --n-concurrent-agents: 每个 agent 并发上限
+        # n_concurrent=None,       # 模型配置中的可选参数：每个 agent 的并发上限
         # skills=None,             # skill 目录或 git 源，可多值
         # mcp_servers=None,        # MCP 服务器配置列表
         # resume_trajectory=False, # 多步任务跨步恢复 agent 会话

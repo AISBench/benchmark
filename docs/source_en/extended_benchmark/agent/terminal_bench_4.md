@@ -247,26 +247,56 @@ ais_bench /benchmark/ais_bench/configs/agent_example/harbor_agent_task.py --mode
 
 #### Configure the model inside the runtime
 
-Edit the matching `models` entry in `/benchmark/ais_bench/configs/agent_example/harbor_agent_task.py`. Match its `agent_name`, `model_names`, and `api_base` to the agent, model, and endpoint used on the command line. The baseline mini-swe-agent settings are:
+Edit the matching `models` entry in `/benchmark/ais_bench/configs/agent_example/harbor_agent_task.py`. Match its `agent_name`, `model_names`, and `api_base` to the agent, model, and endpoint used on the command line. The following entry shows where to set the agent, endpoint, and mini-swe-agent overrides:
 
 ```python
-llm_kwargs = {
-    "config": {
-        "model": {
-            "model_class": "litellm",
-            "model_kwargs": {
-                "temperature": 1.0,
-                "top_p": 1.0,
-                "reasoning_effort": "max",
-                "allowed_openai_params": ["reasoning_effort"],
-                "max_tokens": 256000,
+models = [
+    dict(
+        abbr="terminus-2",
+        agent_name="terminus-2",  # -a/--agent: Harbor agent name or module.path:ClassName
+        # agent_import_path=None,  # --agent-import-path: custom agent class
+        model_names=["hosted_vllm/qwen3"],  # --model: deployed model name
+        api_base="http://0.0.0.0:8080/v1",  # --api-base: model service endpoint
+        # api_key=None,  # --agent-api-key: model service key
+        llm_kwargs={
+            "config": {
+                "model": {
+                    "model_class": "litellm",
+                    "model_kwargs": {
+                        "temperature": 1.0,
+                        "top_p": 1.0,
+                        "reasoning_effort": "max",
+                        "allowed_openai_params": ["reasoning_effort"],
+                        "max_tokens": 256000,
+                    },
+                }
             },
         },
-    },
-}
+        model_info={
+            "max_input_tokens": 128000,
+            "max_output_tokens": 256000,
+            "input_cost_per_token": 0.0,
+            "output_cost_per_token": 0.0,
+        },
+        # agent_kwargs={},  # Agent-specific keyword arguments
+        # agent_env=None,  # --ae/--agent-env: KEY=VALUE entries for the agent
+        # deps_path=None,  # --agent-deps: offline dependency bundle or directory
+        # n_concurrent=None,  # Optional per-agent concurrency limit in the model configuration
+        # skills=None,  # Local skill directories or Git sources
+        # mcp_servers=None,  # MCP server configurations
+        # resume_trajectory=False,  # Resume the agent session across steps
+        # load_trajectory=None,  # Path to a saved trajectory
+        # extra_allowed_hosts=None,  # Additional allowed hosts or IP addresses
+        # include_logs=None,  # Patterns for agent logs to keep
+        # exclude_logs=None,  # Patterns for agent logs to exclude
+        # override_timeout_sec=None,
+        # override_setup_timeout_sec=None,
+        # max_timeout_sec=None,
+    )
+]
 ```
 
-Set `model_info.max_output_tokens` to the same value as `max_tokens`. Set `model_info.max_input_tokens` using the provider's published input limit. Check that the endpoint accepts the example settings before using them. Oracle does not require this configuration.
+Place `temperature`, `top_p`, `reasoning_effort`, and `max_tokens` in `config.model.model_kwargs`. With the LiteLLM 1.96.x OpenAI provider in this example, include `reasoning_effort` in `allowed_openai_params` to forward it to the endpoint. Match `model_info.max_output_tokens` to `max_tokens` and set `max_input_tokens` to the input limit reported by your service. Check that the endpoint supports the requested output limit and reasoning effort. Oracle runs do not need these settings.
 
 #### Option A: Run manually inside the container (DooD or DinD)
 

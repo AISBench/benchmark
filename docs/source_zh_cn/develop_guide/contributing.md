@@ -211,6 +211,20 @@ PR 默认快速功能负载，日构建强制完整负载，手动运行默认�
 
 主仓库与 `prefix_cache` 插件的测试命令、覆盖率指标和 PR Quality Gate 规则详见 [CONTRIBUTING.md 的提交前自检](https://github.com/AISBench/benchmark/blob/master/CONTRIBUTING.md#4-提交前自检)。
 
+```bash
+# 主仓库单测，默认生成 test_reports/test_summary.txt
+python3 tests/run_tests.py tests/UT -p 16
+
+# prefix_cache 插件单测，报告单独保存
+python3 tests/run_tests.py plugins/prefix_cache/tests \
+  --source-dirs plugins/prefix_cache/ais_bench_prefix_cache \
+  --output test_reports/prefix_cache
+```
+
+全量 CI（定时任务、手动全量运行或带 `force-full-ut` 标签的 PR）分别检查主仓库和插件的 `test_summary.txt`。失败用例必须为 0，Total 和 Line 覆盖率均须达到 80%，Branch 覆盖率须达到 60%。普通 PR 按改动行检查行覆盖率，当前阈值为 80%。逐文件报告见 `test_reports/htmlcov/index.html`。
+
+`PR Quality Gate` 要求新增行数不超过 1000、已关联 Issue、至少有一份正式 Review、所有行内检视意见已解决，并在模板中勾选 PR 类型。Feature 或新增超过 50 行的 Bugfix 还须包含 `tests/UT/` 变更。修复后可推送提交或评论 `/pr_check` 重新检查。
+
 ## 问题（Issues）
 
 ### 报告 Bug

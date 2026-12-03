@@ -4,6 +4,22 @@ AISBench Benchmark 提供服务化性能测评能力。针对流式推理场景�
 
 用户可通过配置服务化后端参数，灵活控制请求内容、请求间隔、并发数量等，适配不同评测场景（如低并发延迟敏感型、高并发吞吐优先型等）。测评支持自动化执行并输出结构化结果，便于横向对比不同模型、部署方案、硬件配置下的服务性能差异。
 ## 服务化性能测评快速入门
+### 准备推理服务
+
+启动兼容 OpenAI 接口的服务，例如用 vLLM 在本机 8080 端口提供模型：
+
+```bash
+vllm serve Qwen/Qwen2.5-7B-Instruct --port 8080 --max-model-len 4096
+```
+
+### 一键测评
+
+服务就绪并准备好 ShareGPT 数据集后，运行以下配置。它默认连接本机 8080 端口，以每秒 1 个请求发送，`batch_size` 为 50。可追加 `--num-prompts N` 限制样本数，在本次运行的 `summary/` 目录查看结果。
+
+```bash
+ais_bench ais_bench/configs/performance_benchmark/performance_qwen2_7b_sharegpt.py --mode perf
+```
+
 ### 命令含义
 AISBench服务化性能测评命令含义与📚 [工具快速入门/启动测评（两种方式任选其一）](../../get_started/quick_start.md#启动测评两种方式任选其一)中的解释相同。在此基础上需要额外加上`--mode perf`或`-m perf`来进入性能评测场景。
 
@@ -142,10 +158,16 @@ outputs/default/20251106_103326/logs/infer/vllm-api-stream-chat/demo_gsm8k.out
 
 ## 主要功能场景
 ### 单任务测评
+#### 使用自定义配置文件（推荐）
+
 参考[服务化性能测评快速入门](#服务化性能测评快速入门)。快速入门已经提供了两种启动方式：
 
 - ⭐ 推荐：使用自定义配置文件（见上文"快速入门"中的"⭐ 推荐：使用自定义配置文件"标签页）
 - 备选：使用命令行参数（见上文"快速入门"中的"备选：使用命令行参数"标签页）
+
+#### 自定义性能统计项
+
+在自定义配置中设置 `summarizer.calculator.stats_list`，即可选择端到端时延、首 token 时延等指标的汇总统计量。例如 `["Average", "Median", "P95", "P99"]` 会输出平均值、中位数和两个百分位数。
 
 ### 多任务测评
 支持同时配置多个模型或多个数据集任务，通过单次命令进行批量测评，适用于多个测试命令串行执行。
@@ -191,6 +213,24 @@ models = vllm_api_general_stream + vllm_api_stream_chat
 ais_bench ais_bench/configs/performance_benchmark/multi_task_zh_cn.py --mode perf
 ```
 
+
+:::
+
+:::{tab-item} 备选：使用命令行参数
+
+用户可通过`--models`和`--datasets`参数指定多个配置任务，示例：
+```bash
+ais_bench --models vllm_api_general_stream vllm_api_stream_chat --datasets gsm8k_gen_4_shot_cot_str aime2024_gen_0_shot_str --mode perf
+```
+上述命令指定了2个模型任务（`vllm_api_general_stream` `vllm_api_stream_chat`）和2个数据集任务（`gsm8k_gen_4_shot_cot_str` `aime2024_gen_0_shot_str`），将执行以下4个组合性能测试任务：
++ [vllm_api_general_stream](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/models/vllm_api/vllm_api_general_stream.py)模型任务 + [gsm8k_gen_4_shot_cot_str](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/gsm8k/gsm8k_gen_4_shot_cot_str.py) 数据集任务
++ [vllm_api_general_stream](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/models/vllm_api/vllm_api_general_stream.py)模型任务 + [aime2024_gen_0_shot_str](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/aime2024/aime2024_gen_0_shot_str) 数据集任务
++ [vllm_api_stream_chat](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/models/vllm_api/vllm_api_stream_chat.py)模型任务 + [gsm8k_gen_4_shot_cot_str](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/gsm8k/gsm8k_gen_4_shot_cot_str.py) 数据集任务
++ [vllm_api_stream_chat](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/models/vllm_api/vllm_api_stream_chat.py)模型任务 + [aime2024_gen_0_shot_str](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/aime2024/aime2024_gen_0_shot_str.py) 数据集任务
+
+:::
+::::
+
 #### 自定义模型-数据集配对（可选）
 
 默认情况下，上述配置中 `models` 列表与 `datasets` 列表会自动按笛卡尔积组合，子任务数为模型数 × 数据集数（本例为 2 × 2 = 4 个）。若希望精确控制哪些模型与哪些数据集配对（例如让部分模型只跑部分数据集、避免无意义的组合），可在配置文件中通过 `model_dataset_combinations` 字段显式声明配对关系：
@@ -223,20 +263,6 @@ model_dataset_combinations = [
 
 > ⚠️ **注意**：模型与数据集的唯一标识由 `abbr` 字段决定。同一配置文件中，相同 `abbr` 的模型或数据集重复出现的组合会被视为重复任务而被跳过。当通过 `.copy()` 等方式复用模型/数据集配置时，必须显式修改 `abbr` 以保证唯一性。详见 📚 [自定义模型与数据集组合](../../advanced_tutorials/run_custom_config.md#自定义模型与数据集组合)。
 
-:::
-
-:::{tab-item} 备选：使用命令行参数
-
-用户可通过`--models`和`--datasets`参数指定多个配置任务，示例：
-```bash
-ais_bench --models vllm_api_general_stream vllm_api_stream_chat --datasets gsm8k_gen_4_shot_cot_str aime2024_gen_0_shot_str --mode perf
-```
-上述命令指定了2个模型任务（`vllm_api_general_stream` `vllm_api_stream_chat`）和2个数据集任务（`gsm8k_gen_4_shot_cot_str` `aime2024_gen_0_shot_str`），将执行以下4个组合性能测试任务：
-+ [vllm_api_general_stream](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/models/vllm_api/vllm_api_general_stream.py)模型任务 + [gsm8k_gen_4_shot_cot_str](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/gsm8k/gsm8k_gen_4_shot_cot_str.py) 数据集任务
-+ [vllm_api_general_stream](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/models/vllm_api/vllm_api_general_stream.py)模型任务 + [aime2024_gen_0_shot_str](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/aime2024/aime2024_gen_0_shot_str) 数据集任务
-+ [vllm_api_stream_chat](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/models/vllm_api/vllm_api_stream_chat.py)模型任务 + [gsm8k_gen_4_shot_cot_str](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/gsm8k/gsm8k_gen_4_shot_cot_str.py) 数据集任务
-+ [vllm_api_stream_chat](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/models/vllm_api/vllm_api_stream_chat.py)模型任务 + [aime2024_gen_0_shot_str](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/aime2024/aime2024_gen_0_shot_str.py) 数据集任务
-
 #### 修改任务对应的配置文件
 模型任务和数据集任务对应的配置文件实际路径通过执行加`--search`命令查询：
 ```bash
@@ -265,8 +291,6 @@ ais_bench --models vllm_api_general_stream vllm_api_stream_chat --datasets gsm8k
 ```bash
 ais_bench --models vllm_api_general_stream vllm_api_stream_chat --datasets gsm8k_gen_4_shot_cot_str aime2024_gen_0_shot_str --mode perf
 ```
-:::
-::::
 
 执行过程中会在📚 [`--work-dir`](../all_params/cli_args.md#公共参数)路径（默认是`outputs/default/`）下创建时间戳目录用于保存执行细节。
 4个性能评测任务结束后会一次性打印4个任务的性能结果：
@@ -354,12 +378,38 @@ ais_bench --models vllm_api_general_stream vllm_api_stream_chat --datasets gsm8k
 > - 在多任务性能测评场景下，`--datasets`指定的数据集任务必须属于不同的数据集类型，性能数据会因为覆盖而缺失。例如不可通过`--datasets`同时指定`aime2024_gen_0_shot_str` 和 `aime2024_gen_0_shot_chat_prompt`这两个数据集任务。
 
 
+#### 并行执行多任务
+
+用 `--max-num-workers` 设置可同时执行子任务的进程数。
+
+#### 指定多个数据集
+
+以下示例用同一个服务分别测评 GSM8K 和 AIME 2024。
+
+```bash
+ais_bench ais_bench/configs/performance_benchmark/performance_multi_dataset.py --mode perf
+```
+
+#### 指定多个发送速率
+
+以下示例为每个速率复制模型配置并设置不同的 `abbr`，在 ShareGPT 上分别以每秒 1、2、4、8 个请求测评。
+
+```bash
+ais_bench ais_bench/configs/performance_benchmark/performance_multi_rate.py --mode perf
+```
+
+#### 指定多个模型
+
+以下示例用两个独立的服务配置测评 ShareGPT。分别设置服务地址、端口和 `abbr`，以便区分结果。
+
+```bash
+ais_bench ais_bench/configs/performance_benchmark/performance_multi_model.py --mode perf
+```
+
 ### 自定义序列长度测评
 
 自定义序列长度测评需要指定特殊的数据集任务 `synthetic_gen_string`，并在模型任务的 `generation_kwargs` 中配置 `ignore_eos = True` 以确保达到最大输出长度。
 
-::::{tab-set}
-:::{tab-item} ⭐ 推荐：使用自定义配置文件
 
 完整样例请参考 [synthetic_gen_string_zh_cn.py](https://github.com/AISBench/benchmark/tree/master/ais_bench/configs/performance_benchmark/synthetic_gen_string_zh_cn.py)：
 
@@ -408,8 +458,7 @@ models[0]["generation_kwargs"] = dict(temperature=0.01, ignore_eos=True)
 ais_bench ais_bench/configs/performance_benchmark/synthetic_gen_string_zh_cn.py --mode perf
 ```
 
-:::
-:::{tab-item} 备选：使用命令行参数
+也可以通过命令行运行单个合成数据集：
 
 #### 1 配置自定义序列数据集输入输出分布
 
@@ -476,12 +525,18 @@ models = [
 ais_bench --models  vllm_api_stream_chat --datasets synthetic_gen_string -m perf
 ```
 
-:::
-::::
 完成后，输出目录结构同[多任务测评](#多任务测评)章节所示，会在 performance/vllm-api-stream-chat/synthetic* 下生成相应的 CSV/JSON/HTML 文件。
 
 > ⚠️ 注意：
 > - 部分服务化后端不支持 `ignore_eos` 后处理参数，此时实际输出的 `Token` 数可能无法达到所配置的最大输出长度，需要通过其他后处理参数的配置达到最大输出长度（例如限定最小输出的后处理参数等）。
+
+#### 使用自定义配置组合序列长度
+
+要一次测试多个固定长度，可运行下例。它以每秒 2 个请求测评 256、512、1024 三种输入长度与 256、512 两种输出长度的六个组合，每组 100 个请求。
+
+```bash
+ais_bench ais_bench/configs/performance_benchmark/performance_synthetic.py --mode perf
+```
 
 ### 自定义序列的多任务组合测评
 
@@ -603,6 +658,12 @@ ais_bench ais_bench/configs/performance_benchmark/multi_task_synthetic_zh_cn.py 
 
 > 💡 关于合成数据集的更多分布类型（`uniform` / `gaussian` / `zipf`）与参数说明，可参考 📚 [随机合成数据集](../../advanced_tutorials/synthetic_dataset.md)。
 
+
+也可以只挑选部分长度组合。下例先由 256、512 两种输入长度和两种输出长度生成四个数据集，再通过 `model_dataset_combinations` 选择前三个。实际测评的输入、输出长度依次为 (256, 256)、(256, 512)、(512, 256)。
+
+```bash
+ais_bench ais_bench/configs/performance_benchmark/performance_seq_combinations.py --mode perf
+```
 
 ### 固定请求数测评
 
@@ -854,6 +915,14 @@ ais_bench --models vllm_api_stream_chat --datasets demo_gsm8k_gen_4_shot_cot_cha
 > ⚠️  `20251106_110904/performance/`下`gsm8kdataset.csv`，`gsm8kdataset_details.json`和`gsm8kdataset_plot.html`会重新生成（覆盖原有的）。
 
 ## 服务化性能测试规格说明
+| 项目 | 运行条件 |
+| --- | --- |
+| 服务 | 服务已启动，模型配置的地址和端口与服务一致 |
+| 上下文 | `max-model-len` 至少覆盖输入与输出长度之和 |
+| 网络 | 测评机能连接服务地址 |
+| 并发 | 按服务承载能力设置并发量，避免请求超时 |
+| 输出 | 在本次运行的时间戳目录中查看配置、日志、预测、结果、汇总和性能明细 |
+
 服务化性能测试的规模决定了AISBench评测工具的资源占用。以[自定义序列长度测评](#自定义序列长度测评)为例，测试规模主要由总请求条数（`RequestCount`）、数据集输入tokens长度（`Input`）,输出tokens长度（`Output`）决定。在`Intel(R) Xeon(R) Platinum 8480P`型号cpu上测试，典型测试规模下资源的占用大致如下：
 |总请求条数（`RequestCount`）|数据集输入tokens长度（`Input`）|tokens长度（`Output`）|最大内存占用(GB)|最大磁盘占用(GB)|性能数据计算时间(s)|备注|
 | ---------- | --------- | ----------- | ---------- | ----------- | ------------| ---|
@@ -863,4 +932,4 @@ ais_bench --models vllm_api_stream_chat --datasets demo_gsm8k_gen_4_shot_cot_cha
 |50000|4096|4096|< 32|0.80|30||
 |250000|4096|4096|< 64|4.00|150|最大规格|
 
-> ⚠️ 性能数据的最大内存占用、最大磁盘占用和计算时长大致与（`RequestCount × (Input + Output)`）大小成正比，AISBench单机能支持的最大规格为`RequestCount × (Input + Output) = 250000 * (4096 + 4096) = 2,024,000,000`
+> ⚠️ 性能数据的最大内存占用、最大磁盘占用和计算时长大致与（`RequestCount × (Input + Output)`）大小成正比，表中最大实测规模为`RequestCount × (Input + Output) = 250000 * (4096 + 4096) = 2,048,000,000`

@@ -223,7 +223,7 @@ python3 tests/run_tests.py plugins/prefix_cache/tests \
   --output test_reports/prefix_cache
 ```
 
-CI requires, for the main repository and the `prefix_cache` plugin separately: `test_summary.txt` must exist, 0 failed cases, Total coverage ≥ 80%, Line coverage ≥ 80%, Branch coverage ≥ 60%. Per-file coverage details are in `test_reports/htmlcov/index.html`.
+Full CI runs (scheduled, manually triggered in full mode, or requested with `force-full-ut`) require, for the main repository and the `prefix_cache` plugin separately: `test_summary.txt` must exist, 0 failed cases, Total coverage ≥ 80%, Line coverage ≥ 80%, Branch coverage ≥ 60%. PR coverage checks apply the line coverage threshold to changed lines (currently 80%). Per-file coverage details are in `test_reports/htmlcov/index.html`.
 
 The `PR Quality Gate` additionally enforces: at most 1000 added lines (`large_pr`), a linked Issue (`no_issue`), at least one submitted review (`no_review`), all inline review threads resolved (`review_opened`), `tests/UT/` changes for Feature PRs or Bugfix PRs with more than 50 added lines (`no_UT`), and at least one PR Type option checked from the template (`no_template`). After fixing, push a new commit or comment `/pr_check` on the PR to re-run the gate.
 
