@@ -17,7 +17,8 @@ from typing import List, Optional
 class TestRunner:
     """Test runner"""
 
-    def __init__(self, test_dir: str, output_dir: str = "test_reports", source_dirs: Optional[List[str]] = None):
+    def __init__(self, test_dir: str, output_dir: str = "test_reports", source_dirs: Optional[List[str]] = None,
+                 cov_fail_under: Optional[float] = None):
         """
         Initialize test runner
 
@@ -25,10 +26,13 @@ class TestRunner:
             test_dir: Test folder path
             output_dir: Output directory
             source_dirs: Manually specified source code directory list (optional)
+            cov_fail_under: Override the coverage fail_under from pytest.ini (optional);
+                0 disables the full-coverage gate while keeping coverage reports
         """
         self.test_dir = Path(test_dir).resolve()
         self.output_dir = Path(output_dir).resolve()
         self.project_root = Path(__file__).parent.parent.resolve()
+        self.cov_fail_under = cov_fail_under
 
         # Ensure output directory exists
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -257,6 +261,11 @@ class TestRunner:
             '--cov-report=json:' + str(self.coverage_json),
             '--cov-report=term-missing',
         ])
+
+        # Override the coverage gate from pytest.ini when requested (0 disables it
+        # while keeping the coverage reports for diff-cover).
+        if self.cov_fail_under is not None:
+            cmd.append('--cov-fail-under=' + str(self.cov_fail_under))
 
         # Add options
         if verbose:
@@ -553,10 +562,18 @@ def main():
         help='Manually specify source directories for coverage measurement (overrides auto-inference)'
     )
 
+    parser.add_argument(
+        '--cov-fail-under',
+        type=float,
+        default=None,
+        help='Override the coverage fail_under from pytest.ini; 0 disables the full-coverage '
+             'gate while keeping the coverage reports (default: use pytest.ini)'
+    )
+
     args = parser.parse_args()
 
     # Create test runner
-    runner = TestRunner(args.test_dir, args.output, args.source_dirs)
+    runner = TestRunner(args.test_dir, args.output, args.source_dirs, args.cov_fail_under)
 
     # Check dependencies
     if not runner.check_dependencies():
