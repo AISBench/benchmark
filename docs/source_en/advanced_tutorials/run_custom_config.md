@@ -173,6 +173,40 @@ Common fields for each model configuration dict:
 | `run_cfg` | `dict` | Multi-GPU/multi-machine run configuration (for local models), such as `dict(num_gpus=1, num_procs=1)` |
 | `pred_postprocessor` | `dict` | Model output post-processor, such as `dict(type=extract_non_reasoning_content)` |
 
+#### Reasoning Content Filtering (`extract_non_reasoning_content`)
+
+Reasoning models wrap their chain of thought in tags, and `extract_non_reasoning_content` strips them before evaluation so an answer written inside the reasoning section is not treated as model output. The following formats are supported by default (case-sensitive):
+
+| Tags | Representative models |
+| --- | --- |
+| `<think>...</think>` | Qwen3, DeepSeek-R1 distill, GLM-4.5, MiniMax-M2, Step-3, Olmo3, PLaMo3 |
+| `[THINK]...[/THINK]` | Mistral Magistral |
+
+No configuration is required:
+
+```python
+pred_postprocessor=dict(type=extract_non_reasoning_content)
+```
+
+Any other format can be declared with `think_tag_pairs`, several pairs at once:
+
+```python
+pred_postprocessor=dict(
+    type=extract_non_reasoning_content,
+    think_tag_pairs=[("<seed:think>", "</seed:think>")],
+)
+```
+
+To handle a single format you can also pass `think_start_token` / `think_end_token`; when only one side is given, the other side keeps the historical `<think>` / `</think>` default. Matching is case-sensitive by default, pass `case_sensitive=False` to ignore case.
+
+Behavior:
+
+- Only the end tag present (output starts inside the reasoning section): the content after the tag is kept.
+- Only the start tag present (output truncated inside the reasoning section by `max_out_len`): the text is returned unchanged by default, matching the historical behavior; pass `strip_unclosed_reasoning=True` to drop the content after the tag so the sample is scored as "no answer extracted".
+- An unrecognized think-like tag left in the text logs a warning with the tag itself, so `think_tag_pairs` can be extended.
+
+`extract_non_reasoning_content_raw` behaves the same without calling `strip()`, for whitespace-sensitive datasets such as IFBench. Use `keep_reasoning_content` when the evaluator needs to check the tags themselves.
+
 ### Detailed `datasets` Field Description
 
 Common fields for each dataset configuration dict:

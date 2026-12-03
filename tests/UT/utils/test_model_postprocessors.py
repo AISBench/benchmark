@@ -46,6 +46,16 @@ class TestModelPostprocessors(unittest.TestCase):
         self.assertTrue(hasattr(mp, "extract_non_reasoning_content"))
         self.assertTrue(callable(mp.extract_non_reasoning_content))
 
+    def test_deprecated_module_reexports_same_object(self):
+        """Deprecated path must not keep a second, divergent implementation."""
+        from ais_bench.benchmark.utils.postprocess import (
+            model_postprocessors as new_mp,
+        )
+
+        self.assertIs(
+            mp.extract_non_reasoning_content, new_mp.extract_non_reasoning_content
+        )
+
     def test_extract_non_reasoning_content_only_end_token(self):
         """Test extract_non_reasoning_content with only end token."""
         text = "This is a test.</think> How are you?"
