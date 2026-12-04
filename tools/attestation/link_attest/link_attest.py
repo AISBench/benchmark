@@ -142,7 +142,7 @@ def selftest():
     reverse = classify(200, '<html>求索</html>'.encode('utf-8'), ['求索'])[0] == 'direct'
     ok = ok and reverse
     print('reverse   %-4s 命中片段必须判 direct' % ('PASS' if reverse else 'FAIL'))
-    print('LINKATTEST: %s' % ('OK 四类判定均正确，且未把命中判成失效' if ok else 'FAIL 判据失灵'))
+    print('LINKATTEST: %s' % ('OK 五例全对（direct/antibot/fail 三类），且未把命中判成失效' if ok else 'FAIL 判据失灵'))
     return 0 if ok else 1
 
 
