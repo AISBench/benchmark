@@ -54,8 +54,7 @@ class TasksMonitor:
         self.include_anomaly_status = include_anomaly_status
         self.tmp_file_path = os.path.join(self.output_path, "status_tmp")
         self.tmp_file_name_list = [f"tmp_{task_name.replace('/', '_')}.json" for task_name in task_names]
-        if not os.path.exists(self.tmp_file_path):
-            os.makedirs(self.tmp_file_path, mode=0o750)
+        os.makedirs(self.tmp_file_path, mode=0o750, exist_ok=True)
         self.logger.debug(f"TasksMonitor initialized, temporary file directory: {self.tmp_file_path}")
 
         self.tasks_state_map = {task_name: {"status": "not start"} for task_name in task_names}
