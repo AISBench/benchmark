@@ -143,6 +143,7 @@ def _check_payload_archive(
         raise AssertionError(f"Expected total_rows={expect_payload_rows}, got {manifest.get('total_rows')}")
 
     counted = 0
+    archived_keys = set()
     for shard in manifest.get("shards", []):
         shard_path = payload_dir / shard["file"]
         if not shard_path.is_file() or shard_path.stat().st_size != shard["size_bytes"]:
@@ -157,10 +158,15 @@ def _check_payload_archive(
             payload = row.get("response_anomaly_payload")
             if not isinstance(payload, dict) or not payload.get("tokens") or not payload.get("topk_logprobs"):
                 raise AssertionError(f"Archived payload missing tokens/topk_logprobs: {row}")
-            if retention == "anomalies":
-                rec = active_results.get((row.get("id"), row.get("uuid")))
-                if rec is None or (rec.get("detection_status") == "completed" and not rec.get("is_anomaly")):
-                    raise AssertionError(f"Unexpected archived case under retention=anomalies: {row.get('id')}")
+            key = (row.get("id"), row.get("uuid"))
+            rec = active_results.get(key)
+            if rec is None:
+                raise AssertionError(f"Archived payload identity {key} not in active anomaly results")
+            if key in archived_keys:
+                raise AssertionError(f"Duplicate archived payload identity across shards: {key}")
+            archived_keys.add(key)
+            if retention == "anomalies" and rec.get("detection_status") == "completed" and not rec.get("is_anomaly"):
+                raise AssertionError(f"Unexpected normal case archived under retention=anomalies: {key}")
     if counted != expect_payload_rows:
         raise AssertionError(f"Summed shard rows {counted} != expected {expect_payload_rows}")
 

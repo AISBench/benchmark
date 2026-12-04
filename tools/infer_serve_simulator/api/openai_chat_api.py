@@ -5,7 +5,11 @@ from flask import Flask, jsonify, request, Response
 
 # Pure ASCII letter token IDs ('A'-'Z', 'a'-'z') in Qwen2.5 / cl100k BPE vocabularies.
 # Avoids punctuation, control, and special/EOS token IDs across standard tokenizers.
-_LATIN_TOKEN_IDS = tuple(range(32, 58)) + tuple(range(64, 90))
+_LATIN_TOKEN_MAP = {
+    **{32 + i: chr(ord("A") + i) for i in range(26)},
+    **{64 + i: chr(ord("a") + i) for i in range(26)},
+}
+_LATIN_TOKEN_IDS = tuple(_LATIN_TOKEN_MAP)
 _REPETITION_CYCLE_LOGPROBS = (-0.01, -0.06, -0.11, -0.16)
 _ANOMALY_NO_LOGPROBS_MODEL = "aisbench-smoke-anomaly/no-logprobs"
 _ANOMALY_GARBLED_MODEL = "aisbench-smoke-anomaly/garbled"
@@ -68,7 +72,7 @@ class OpenAIChatAPI(BaseAPI):
         return_token_ids = bool(req_data.get("return_token_ids", False))
 
         def format_token(token_id):
-            return f"token_id:{token_id}" if as_token_ids else chr(token_id)
+            return f"token_id:{token_id}" if as_token_ids else _LATIN_TOKEN_MAP[token_id]
 
         token_ids, content_items = [], []
         pool_size = len(_LATIN_TOKEN_IDS)

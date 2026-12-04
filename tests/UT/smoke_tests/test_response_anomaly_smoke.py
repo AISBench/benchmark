@@ -112,6 +112,21 @@ class SimulatorResponseAnomalyTest(unittest.TestCase):
         events = _parse_sse(self._chat_post("aisbench-smoke-anomaly/normal", "hi", max_tokens=5, stream=True).get_data(as_text=True))
         self.assertEqual([len(e["choices"][0]["token_ids"]) for e in events], [2, 4, 1])
 
+    def test_text_token_format_uses_bpe_letter_mapping_when_as_token_ids_disabled(self):
+        with patch("time.sleep"):
+            resp = self.client.post("/v1/chat/completions", json={
+                "model": "aisbench-smoke-anomaly/repetition", "messages": [{"role": "user", "content": "hi"}],
+                "max_tokens": 4, "ignore_eos": True, "stream": False,
+                "logprobs": True, "top_logprobs": 26, "return_token_ids": True, "return_tokens_as_token_ids": False,
+            })
+        choice = resp.get_json()["choices"][0]
+        self.assertEqual(choice["token_ids"], [32, 33, 34, 35])
+        self.assertEqual([item["token"] for item in choice["logprobs"]["content"]], ["A", "B", "C", "D"])
+        top_tokens = [item["token"] for item in choice["logprobs"]["content"][0]["top_logprobs"]]
+        self.assertIn("a", top_tokens)
+        self.assertNotIn(" ", top_tokens)
+        self.assertNotIn("@", top_tokens)
+
     @unittest.skipUnless(ILLDetector is not None, "requires mindstudio-probe")
     def test_simulator_profiles_trigger_expected_real_msprobe_classifications(self):
         cfg_yaml = str(Path(_msprobe_pkg.__file__).resolve().parent / "configs" / "config.yaml")
@@ -140,7 +155,8 @@ class CheckAnomalyValidatorTest(unittest.TestCase):
     def setUp(self):
         self.validator = _load_module("_anomaly_smoke_validator", SMOKE_GROUP / "check_anomaly.py")
 
-    def _build_exp_dir(self, root: Path, *, retention: str = "anomalies", leak_origin_logprobs: bool = False) -> Path:
+    def _build_exp_dir(self, root: Path, *, retention: str = "anomalies",
+                       leak_origin_logprobs: bool = False, payload_rows: list | None = None) -> Path:
         exp, model_abbr, ds_abbr = root / "20261204_100000", "vllm-api-general-chat", "anomaly_small"
         for rel in (f"logs/infer/{model_abbr}/{ds_abbr}.out", f"logs/eval/{model_abbr}/{ds_abbr}.out",
                     f"logs/response_anomaly/{model_abbr}/{ds_abbr}.out", f"results/{model_abbr}/{ds_abbr}.json"):
@@ -168,13 +184,15 @@ class CheckAnomalyValidatorTest(unittest.TestCase):
         if retention != "none" and zstandard is not None:
             pdir = exp / f"response_anomaly/{model_abbr}/payload/{ds_abbr}"
             pdir.mkdir(parents=True, exist_ok=True)
-            rows = [{"id": 1, "uuid": "u1", "response_anomaly_payload": {"tokens": [32], "topk_logprobs": [{32: -8.0}]}}]
+            rows = payload_rows if payload_rows is not None else [
+                {"id": 1, "uuid": "u1", "response_anomaly_payload": {"tokens": [32], "topk_logprobs": [{32: -8.0}]}}
+            ]
             shard = pdir / "part-p1-abcd-00000.jsonl.zst"
             shard.write_bytes(zstandard.ZstdCompressor().compress("".join(json.dumps(r) + "\n" for r in rows).encode()))
             (pdir / "payload_manifest.json").write_text(json.dumps({
                 "format": "jsonl", "compression": "zstd", "compression_level": 3,
-                "payload_retention": retention, "total_rows": 1,
-                "shards": [{"file": shard.name, "rows": 1, "size_bytes": shard.stat().st_size,
+                "payload_retention": retention, "total_rows": len(rows),
+                "shards": [{"file": shard.name, "rows": len(rows), "size_bytes": shard.stat().st_size,
                             "sha256": hashlib.sha256(shard.read_bytes()).hexdigest()}],
             }), encoding="utf-8")
         summary = exp / "summary/summary_20261204_100000.csv"
@@ -211,6 +229,14 @@ class CheckAnomalyValidatorTest(unittest.TestCase):
             (exp / "response_anomaly/vllm-api-general-chat/payload_staging").mkdir(parents=True)
             with self.assertRaisesRegex(AssertionError, "payload_staging"):
                 self.validator.main(self._base_argv(exp, "anomalies", 1))
+            sample = {"id": 1, "uuid": "u1", "response_anomaly_payload": {"tokens": [32], "topk_logprobs": [{32: -8.0}]}}
+            dup = self._build_exp_dir(Path(root) / "dup", retention="all", payload_rows=[sample, sample])
+            with self.assertRaisesRegex(AssertionError, "Duplicate archived payload"):
+                self.validator.main(self._base_argv(dup, "all", 2))
+            stale = {"id": 99, "uuid": "u99", "response_anomaly_payload": {"tokens": [32], "topk_logprobs": [{32: -8.0}]}}
+            unknown = self._build_exp_dir(Path(root) / "unk", retention="all", payload_rows=[sample, stale])
+            with self.assertRaisesRegex(AssertionError, "not in active anomaly results"):
+                self.validator.main(self._base_argv(unknown, "all", 2))
 
 
 class SmokeManifestIntegrityTest(unittest.TestCase):
