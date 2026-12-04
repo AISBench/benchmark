@@ -136,6 +136,8 @@ Specific implementation reference is as follows:
      > 🔗 Dataset homepage link [https://example.com/mydataset](https://example.com/mydataset)
      ```
 
+     If you provide an English version, place `README_en.md` alongside the dataset's `README.md` so the English link in the example works. For a single-language README, omit the language switcher line.
+
    - **Dataset Deployment**: Detailed steps for downloading and deploying the dataset, including:
      - Download link or method for obtaining the dataset
      - Deployment path and directory structure requirements

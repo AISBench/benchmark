@@ -19,6 +19,23 @@ Download the agent offline dependency packages for the corresponding OS from [Ag
 
 **Environment requirements**: x86_64 (the image package does not support aarch64); disk >= 400G; docker compose > 2.0.0 and buildx > 0.18.0 (dind mode additionally requires docker > 20.0.0); offline environments need PyPI/apt mirrors (related patch scripts are included in dep.zip).
 
+After extracting `dep.zip` with `unzip dep.zip -d dep`, use the following paths:
+
+| Path | Purpose | Step |
+| --- | --- | --- |
+| `dep/01-release-validation/validate_release.py` | Check the release tag, task and image counts, and pinned digests. | 1 |
+| `dep/01-release-validation/check_package_consistency.py` | Cross-check the task package, manifest, and Compose files. | 1 |
+| `dep/03-runtime-container/start_tb4_agent_runtime.sh` | Start the runtime container. In DinD mode, mount the dataset, agent dependencies, and trials at the same paths on both sides. | 5a or 4b |
+| `dep/05-agent-deps/post.sh` | Repair the offline Claude Code bundle's installation under `/root/.local`. | 3 |
+| `dep/07-payments-verifier/install_payments_verifier.sh` | Install the payments verifier's pip mirror patch. | 6 |
+| `dep/runtime-patches/install_runtime_patches.sh` | Patch mini-swe-agent configuration normalization and exception logging. | 7 |
+| `dep/runtime-patches/task-fixes/apply_task_fixes.sh` | Strip digests, patch task configurations, and rebuild the local verifier images. | 7 |
+| `dep/run/run_tb4_full_eval.sh` | Run preflight checks and launch evaluation. Set `CHECK_ONLY=1` for preflight only. | 11 |
+| `dep/run/run_mini_swe_full_n8.sh` | Run the 63 CPU tasks and redact logs and artifacts. | 11 |
+| `dep/build-patch/tb4-manifest.json` | Supply image tags for the inner daemon's image check. | 11 |
+| `dep/run/probe_deepseek_balance.py` | Check the DeepSeek account status and balance. | 8 |
+| `dep/README.md` | Identify host-specific settings for paths, proxies, and image names. | 1 |
+
 ## 2. The Two Run Modes
 
 | Aspect | socket mode (default, recommended) | dind mode (strong isolation) |
@@ -197,7 +214,7 @@ Before starting or resuming a manual DeepSeek run, run the following checks on t
 read -rsp "DeepSeek API key: " AIS_AGENT_API_KEY; echo
 export AIS_AGENT_API_KEY
 export API_BASE=https://api.deepseek.com/v1
-export MODEL=openai/deepseek-chat
+export MODEL=openai/deepseek-flash
 python3 -I "$TB4_DEP_DIR/run/probe_deepseek_balance.py" &&
     python3 -I "$TB4_DEP_DIR/run/probe_model_params.py" "$API_BASE" "$MODEL"
 ```
@@ -230,33 +247,63 @@ ais_bench /benchmark/ais_bench/configs/agent_example/harbor_agent_task.py --mode
 
 #### Configure the model inside the runtime
 
-Edit the matching `models` entry in `/benchmark/ais_bench/configs/agent_example/harbor_agent_task.py`. Match its `agent_name`, `model_names`, and `api_base` to the agent, model, and endpoint used on the command line. The baseline mini-swe-agent settings are:
+Edit the matching `models` entry in `/benchmark/ais_bench/configs/agent_example/harbor_agent_task.py`. Match its `agent_name`, `model_names`, and `api_base` to the agent, model, and endpoint used on the command line. This entry uses the agent, model and endpoint from option A below. Supply the API key at the prompt when running the command.
 
 ```python
-llm_kwargs = {
-    "config": {
-        "model": {
-            "model_class": "litellm",
-            "model_kwargs": {
-                "temperature": 1.0,
-                "top_p": 1.0,
-                "reasoning_effort": "max",
-                "allowed_openai_params": ["reasoning_effort"],
-                "max_tokens": 256000,
+models = [
+    dict(
+        abbr="mini-swe-agent",
+        agent_name="mini-swe-agent",  # -a/--agent: Harbor agent name or module.path:ClassName
+        # agent_import_path=None,  # --agent-import-path: custom agent class
+        model_names=["openai/deepseek-flash"],  # --model: deployed model name
+        api_base="https://api.deepseek.com/v1",  # --api-base: model service endpoint
+        # api_key=None,  # --agent-api-key: model service key
+        llm_kwargs={
+            "config": {
+                "model": {
+                    "model_class": "litellm",
+                    "model_kwargs": {
+                        "temperature": 1.0,
+                        "top_p": 1.0,
+                        "reasoning_effort": "max",
+                        "allowed_openai_params": ["reasoning_effort"],
+                        "max_tokens": 256000,
+                    },
+                }
             },
         },
-    },
-}
+        model_info={
+            "max_input_tokens": 128000,
+            "max_output_tokens": 256000,
+            "input_cost_per_token": 0.0,
+            "output_cost_per_token": 0.0,
+        },
+        # agent_kwargs={},  # Agent-specific keyword arguments
+        # agent_env=None,  # --ae/--agent-env: KEY=VALUE entries for the agent
+        # deps_path=None,  # --agent-deps: offline dependency bundle or directory
+        # n_concurrent=None,  # Optional per-agent concurrency limit in the model configuration
+        # skills=None,  # Local skill directories or Git sources
+        # mcp_servers=None,  # MCP server configurations
+        # resume_trajectory=False,  # Resume the agent session across steps
+        # load_trajectory=None,  # Path to a saved trajectory
+        # extra_allowed_hosts=None,  # Additional allowed hosts or IP addresses
+        # include_logs=None,  # Patterns for agent logs to keep
+        # exclude_logs=None,  # Patterns for agent logs to exclude
+        # override_timeout_sec=None,
+        # override_setup_timeout_sec=None,
+        # max_timeout_sec=None,
+    )
+]
 ```
 
-Set `model_info.max_output_tokens` to the same value as `max_tokens`. Set `model_info.max_input_tokens` using the provider's published input limit. Check that the endpoint accepts the example settings before using them. Oracle does not require this configuration.
+Place `temperature`, `top_p`, `reasoning_effort`, and `max_tokens` in `config.model.model_kwargs`. With the LiteLLM 1.96.x OpenAI provider in this example, include `reasoning_effort` in `allowed_openai_params` to forward it to the endpoint. Match `model_info.max_output_tokens` to `max_tokens` and set `max_input_tokens` to the input limit reported by your service. Check that the endpoint supports the requested output limit and reasoning effort. Oracle runs do not need these settings.
 
 #### Option A: Run manually inside the container (DooD or DinD)
 
 ```bash
 read -rsp "Model API key: " AIS_AGENT_API_KEY; echo
 export API_BASE=https://api.deepseek.com/v1
-export MODEL=openai/deepseek-chat
+export MODEL=openai/deepseek-flash
 ais_bench /benchmark/ais_bench/configs/agent_example/harbor_agent_task.py --mode agent \
     -a mini-swe-agent \
     --model "$MODEL" \

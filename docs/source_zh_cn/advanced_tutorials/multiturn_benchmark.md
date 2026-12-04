@@ -7,12 +7,14 @@
 ## 测评能力介绍
 当前支持多轮对话数据的服务化性能测评，不同服务化和数据集支持度如下：
 
-服务化支持列表：
+### 支持的服务化后端
+
 + ✅vLLM
 + ✅MindIE Service
 + ✅SGLang
 
-数据集支持列表：
+### 支持的数据集
+
 + ✅ShareGPT
 + ✅MTBench
 
@@ -30,8 +32,14 @@ ais_bench --models vllm_api_stream_chat --datasets sharegpt_gen --debug -m perf
 
 - `--datasets`指定了数据集任务，即`sharegpt_gen`数据集任务。
 ### 运行命令前置准备
-- `--models`: 使用`vllm_api_stream_chat`模型任务，需要准备支持`v1/chat/completions`子服务的推理服务，可以参考🔗 [VLLM启动OpenAI 兼容服务器](https://docs.vllm.com.cn/en/latest/getting_started/quickstart.html#openai-compatible-server)启动推理服务
-- `--datasets`: 使用`sharegpt_gen`数据集任务，需要参考🔗 [ShareGPT数据集](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/sharegpt/README.md)准备sharegpt数据集。
+
+#### 模型服务（`--models`）
+
+使用`vllm_api_stream_chat`模型任务，需要准备支持`v1/chat/completions`子服务的推理服务，可以参考🔗 [VLLM启动OpenAI 兼容服务器](https://docs.vllm.com.cn/en/latest/getting_started/quickstart.html#openai-compatible-server)启动推理服务
+
+#### 数据集（`--datasets`）
+
+使用`sharegpt_gen`数据集任务，需要参考🔗 [ShareGPT数据集](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/sharegpt/README.md)准备sharegpt数据集。
 ### 任务对应配置文件修改
 每个模型任务、数据集任务和结果呈现任务都对应一个配置文件，运行命令前需要修改这些配置文件的内容。这些配置文件路径可以通过在原有AISBench命令基础上加上`--search`来查询，例如：
 ```shell
@@ -52,6 +60,8 @@ ais_bench --models vllm_api_stream_chat --datasets sharegpt_gen --mode perf --se
 ╘══════════════╧═══════════════════════════════════════╧════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╛
 
 ```
+
+#### 配置文件说明
 
 - 快速入门中数据集任务配置文件`sharegpt_gen.py`不需要做额外修改，数据集任务配置文件内容介绍可参考📚 [配置开源数据集](../get_started/datasets.md#配置开源数据集)
 
@@ -92,7 +102,9 @@ models = [
 ais_bench --models vllm_api_stream_chat --datasets sharegpt_gen -m perf --debug
 ```
 ### 查看性能结果
-性能结果打屏示例如下：
+
+#### 性能结果输出示例
+
 
 ```bash
 06/05 20:22:24 - AISBench - INFO - Performance Results of task: vllm-api-chat-stream/sharegptdataset:

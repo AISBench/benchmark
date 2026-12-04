@@ -474,14 +474,14 @@ Parameters:
 
 #### 4.4.1 Console output sample and field reference
 
-All 15 metrics are organized into 9 scoring groups. `9/9` on the progress board means all 9 groups have finished; whether each metric obtained a valid score must be checked in the summary table. The following is an excerpt from a 6-video custom evaluation. (The total row keeps the label printed by AISBench, which reads "custom subset preview total, non-official".)
+All 15 metrics are organized into 9 scoring groups. `9/9` on the progress board means all 9 groups have finished; whether each metric obtained a valid score must be checked in the summary table. The following is an excerpt from a 6-video custom evaluation. The total row’s status label is translated from the console output.
 
 ```text
 model         dataset/dimension           raw direction  raw mean  score/100  expected  scored  LSA omitted  missing  failed  coverage %  status
 custom_all_7  vabench_t2av/first_dnsmos    higher          1.68562      17.14         6       6            0        0       0       100.0  complete
 custom_all_7  vabench_t2av/second_desync   lower           0.18333      90.83         6       6            0        0       0       100.0  complete
 custom_all_7  vabench_t2av/second_lsa      higher          2.35772      23.58         6       2            4        4       0        33.3  incomplete
-custom_all_7  vabench_t2av/total           higher                —      67.88        15      15            —        0       —           —  自定义子集预览总分（非官方）
+custom_all_7  vabench_t2av/total           higher                —      67.88        15      15            —        0       —           —  Custom subset preview score (unofficial)
 ```
 
 | Column | Meaning for a metric row |

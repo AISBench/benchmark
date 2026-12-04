@@ -603,7 +603,7 @@ ${PY} "${AISBENCH_ROOT}/ais_bench/tools/vabench/official_prepare.py" \
 
 脚本规则：
 
-脚本由AISBench工作区的 `tools/vabench/official_prepare.py` 提供，但按文件直接执行时只依赖Python标准库、ffmpeg和官方源码，不需要安装AISBench。也可在AISBench源码根目录执行 `python3 -m ais_bench.tools.vabench.official_prepare --help` 查看参数。
+脚本由AISBench工作区的 `ais_bench/tools/vabench/official_prepare.py` 提供，但按文件直接执行时只依赖Python标准库、ffmpeg和官方源码，不需要安装AISBench。也可在AISBench源码根目录执行 `python3 -m ais_bench.tools.vabench.official_prepare --help` 查看参数。
 
 - MP4 文件名去掉 `.mp4` 后必须精确等于官方 `mapping/final_idx_to_prompt.csv` 中的 `idx`；
 - 每个 MP4 必须有音轨，脚本用 ffmpeg 抽取第一条音轨为 WAV，不补静音、不重新编码视频；
