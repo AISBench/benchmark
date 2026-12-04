@@ -367,16 +367,41 @@ def levenshtein_distance(s1, s2):
         distances = distances_
     return distances[-1]
 
+
+def _normalize_answer_value(value):
+    """Coerce a dataset answer value to a comparable string.
+
+    pandas-read CSV fields can be None / NaN / bytes / numpy scalars, and a
+    bare ``str()`` turns those into ``"None"`` / ``"nan"`` / ``"b'abc'"`` — text
+    that can spuriously match a prediction and inflate the score. Map them to
+    safe strings instead: None/NaN -> "" (no match), bytes -> decoded, numeric
+    (incl. numpy scalars) -> ``str()``, str -> unchanged.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, (bytes, bytearray)):
+        return value.decode(errors="replace")
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, (int, float)):
+        if isinstance(value, float) and math.isnan(value):
+            return ""
+        return str(value)
+    try:
+        if isinstance(value, (np.integer, np.floating)):
+            if np.isnan(value):
+                return ""
+            return str(value)
+    except (TypeError, ValueError):
+        pass
+    return str(value)
+
+
 def vqa_evaluation_case_sensitive(predict, answers):
     score = 0
     if isinstance(answers, list):
         for j in range(len(answers)):
-            if isinstance(answers[j], (int, float)):
-                answers[j] = str(answers[j])
-            # Coerce non-string answers (np.int64/np.float32/None/bytes that pandas
-            # reads) to str so they still participate in scoring instead of being
-            # silently dropped — consistent with the int/float branch above.
-            answer = str(answers[j]).strip().replace("\n", " ")
+            answer = _normalize_answer_value(answers[j]).strip().replace("\n", " ")
             predict = predict.strip().replace("\n"," ")
             if len(answer.split()) < 5:
                 if answer in predict:
@@ -449,11 +474,7 @@ def cn_vqa_evaluation(predict, answers):
     score = 0
     if isinstance(answers, list):
         for j in range(len(answers)):
-            if isinstance(answers[j], (int, float)):
-                answers[j] = str(answers[j])
-            # Coerce non-string answers (np.int64/np.float32/None/bytes) to str so
-            # they participate in scoring instead of being silently dropped.
-            answer = str(answers[j]).lower().strip().replace("\n", " ").replace(" ", "")
+            answer = _normalize_answer_value(answers[j]).lower().strip().replace("\n", " ").replace(" ", "")
             if isinstance(predict, (int, float)):
                 predict = str(predict)
             predict = predict.lower().strip().replace("\n"," ").replace(" ", "")
@@ -698,11 +719,7 @@ def vqa_evaluation(predict, answers):
     score = 0
     if isinstance(answers, list):
         for j in range(len(answers)):
-            if isinstance(answers[j], (int, float)):
-                answers[j] = str(answers[j])
-            # Coerce non-string answers (np.int64/np.float32/None/bytes) to str so
-            # they participate in scoring instead of being silently dropped.
-            answer = str(answers[j]).lower().strip().replace("\n", " ")
+            answer = _normalize_answer_value(answers[j]).lower().strip().replace("\n", " ")
             if isinstance(predict, (int, float)):
                 predict = str(predict)
             predict = predict.lower().strip().replace("\n"," ")
