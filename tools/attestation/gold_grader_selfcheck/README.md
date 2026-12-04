@@ -2,7 +2,11 @@
 
 ## 这是什么
 
-评测基准里最常见的隐性缺陷：**判分器判不过自己的标准答案**。Auto Benchmark Audit 的做法是用任务自身的参考解跑自身判分器，约 1 美元/基准就能抓出缺陷（DeepSWE 113 题里 4 题 gold 不过自身 verifier，SWE-bench Pro 731 题里 3 题）。
+评测基准里最常见的隐性缺陷：**判分器判不过自己的标准答案**。把每题的参考解当作候选答案喂回该题自己的判分器，通过率必须是 100%；不是 100%，先怀疑判分器，不是模型。
+
+这不是假想。独立审计者按 DeepSWE 固定 harness 逐题复跑，发现 113 题中有 4 题的参考解在两次独立隔离复跑中仍不过自己的 verifier：`langchain-request-coalescing`、`narwhals-rolling-window-suite`、`prometheus-transactional-reload-status`、`skrub-duration-encoding`。该作者同时限定结论边界——原因未定（坏题 / 偶发测试 / 镜像漂移），定性属维护方职责。出处：june.kim/auditing-deepswe，2026。
+
+**勘误**：本文早先版本把这条记在 Auto Benchmark Audit 名下，并附了一个 SWE-bench Pro 的题数比例。两者均无来源支撑（该论文摘要报的是 168 个基准、25.7% 任务有严重问题），已删除；上段只保留能逐题核对的部分。
 
 本工具把这件事做成一条命令：把 gold 当作 candidate 交给 grader，**通过率必须是 100%**。不是 100% 就是判分器有问题，不是模型有问题。
 
