@@ -1,0 +1,12 @@
+case_type: benchmark
+case_group:
+  - run_server_performance
+  - prefix_cache
+  - short
+case_name: prefix_cache_suffix_source_tail
+enable: y
+script:
+  start: run.sh
+  end: clean.sh
+timeout: 60
+rank_size: 3
