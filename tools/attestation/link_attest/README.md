@@ -12,9 +12,9 @@
 python link_attest.py selftest
 ```
 
-期望末行：`LINKATTEST: OK 五例全对（direct/antibot/fail 三类），且未把命中判成失效`，退出码 0。
+期望末行：`LINKATTEST: OK 六例全对（direct/antibot/fail 三类）+ UA 一例，且未把命中判成失效`，退出码 0。
 
-自检在本机随机端口起一个临时 HTTP 服务，造五种情形、覆盖三类判定，逐一验证：
+自检在本机随机端口起一个临时 HTTP 服务，造六种情形、覆盖三类判定，逐一验证：
 
 | 情形 | 造法 | 期望 |
 |---|---|---|
@@ -23,6 +23,10 @@ python link_attest.py selftest
 | missing | 404 | fail |
 | nomatch | 200 但正文无关 | fail |
 | deadport | 连 127.0.0.1:1 | antibot（不可达） |
+| method405 | 405 | antibot（非 404/410，记不可核） |
+| ua | 同一 URL：带 `link-attest` 的 UA 回 403，浏览器 UA 回 200+正文 | browser→direct、bot→antibot |
+
+ua 这条是证明题：**同一个 URL、只换抓取身份，判定必须不同**。如果两个身份结论一样，说明 UA 根本没发出去，或者判定没在用它。
 
 最后一条反向检查：正文确实含关键词时必须判 direct，防止“一律判失效”的假灵敏。
 
@@ -34,7 +38,34 @@ python link_attest.py check links.json
 
 `links.json` 形如 `[{"id":"E1","url":"https://…","must":["求索"]}]`，也接受 `{"items":[…]}`。
 
-输出 `LINK: OK direct=45 antibot=4 fail=0 total=49`，任一失效退出码 1。
+输出形如 `LINK: OK direct=39 antibot=10 fail=0 total=49 ua=browser`，任一失效退出码 1。
+
+注意这个数是**单身份**结果，换身份就变。同一批 49 条，同一时段实测：
+
+| 跑法 | 直达 | 被拦 | 失效 |
+|---|---|---|---|
+| `--ua browser` | 39 | 10 | 0 |
+| `--ua bot` | 40 | 9 | 0 |
+| 两种身份合并（至少一种取到正文） | 44 | 5 | 0 |
+
+三个数都对，差别只在身份口径。报数必须带口径，否则同一张表能得出三个"事实"。
+
+## 抓取身份（2026-12-05 新增）
+
+```bash
+python link_attest.py check links.json --ua browser   # 默认，模拟人用浏览器打开
+python link_attest.py check links.json --ua bot       # 模拟脚本/爬虫
+```
+
+为什么要有这个开关：实测**同一链接对两个身份的答案不同，且方向相反**。
+
+- `mlcommons.org` 对 `bot` 身份 200、对浏览器身份 403；
+- `raw.githubusercontent.com` 对浏览器身份 200、对 `bot` 身份连接被重置；
+- `cesi.cn` 两种身份都只回 3.7KB 的“请稍候”挑战页。
+
+所以“这条引用能不能直达”不是一个布尔值，而是**在某个身份下能不能直达**。只跑一种身份就下结论，等于把自己的 User-Agent 当成事实。建议至少跑两种，把 `--ua` 写进结论里。
+
+这也是 J2 需要补的一条：**引用核验必须声明抓取身份**，否则同一份链接表可以得出相反结论而双方都“没造假”。
 
 ## 为什么要分三类
 
