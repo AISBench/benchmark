@@ -892,4 +892,4 @@ The following client resource measurements were taken on an Intel Xeon Platinum 
 | 50000 | 4096 | 4096 | < 32 | 0.80 | 30 |
 | 250000 | 4096 | 4096 | < 64 | 4.00 | 150 |
 
-The largest configuration shown processes `250000 × (4096 + 4096) = 2,048,000,000` tokens.
+For the workloads shown, peak memory usage, peak disk usage, and the time to compute performance statistics scale approximately with the total token count, `RequestCount × (Input + Output)`. The largest configuration shown processes `250000 × (4096 + 4096) = 2,048,000,000` tokens.

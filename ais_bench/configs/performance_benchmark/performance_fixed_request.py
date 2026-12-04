@@ -8,10 +8,9 @@ with read_base():
     from ais_bench.benchmark.configs.datasets.demo.demo_gsm8k_gen_4_shot_cot_chat_prompt import gsm8k_datasets as datasets
     from ais_bench.benchmark.configs.models.vllm_api.vllm_api_stream_chat import models as vllm_api_stream_chat
 
-# Fixed Request Count Evaluation:
-# To use --num-prompts N, replace the assignment below with datasets[0]["reader_cfg"].pop("test_range", None).
-# Method 2 (advanced): control the sampling range flexibly via `reader_cfg.test_range`,
-# for example '[0:8]' reads the first 8 samples; '[10:20]' reads samples from index 10 to 20.
+# By default, [0:8] selects the first 8 samples and takes precedence over a single --num-prompts value.
+# To use --num-prompts N, replace the assignment below with this line to clear the inherited range:
+# datasets[0]["reader_cfg"].pop("test_range", None)
 datasets[0]['reader_cfg']['test_range'] = '[0:8]'
 
 models = vllm_api_stream_chat
