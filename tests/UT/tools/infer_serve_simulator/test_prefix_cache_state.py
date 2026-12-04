@@ -129,6 +129,16 @@ class TestPrefixCacheTracker(unittest.TestCase):
         tracker.record("a b c d", 0)
         self.assertEqual(list(engine.cache)[-1], second)
 
+    def test_duplicate_engine_labels_are_rejected(self):
+        with self.assertRaises(ValueError):
+            self.make_tracker(engine_labels=["engine-0", "engine-0"])
+
+    def test_out_of_range_rank_label_collision_is_rejected(self):
+        tracker = self.make_tracker(engine_labels=["engine-1"], block_size=1)
+        tracker.record(prompt(8), 0)
+        with self.assertRaises(ValueError):
+            tracker.record(prompt(8), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

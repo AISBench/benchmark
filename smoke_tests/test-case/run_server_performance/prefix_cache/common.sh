@@ -38,9 +38,20 @@ start_prefix_cache_simulator() {
             flask_service:app --worker-class gevent --chdir "${PREFIX_CACHE_SIM_DIR}" \
             >>"${log_file}" 2>&1 &
         PREFIX_CACHE_SIM_PID=$!
+        local probe probe_code probe_body worker_pid
         for wait in $(seq 1 30); do
-            if curl -s --noproxy '*' "http://127.0.0.1:${PREFIX_CACHE_SIM_PORT}/active_connections" >/dev/null; then
-                return 0
+            probe=$(curl -s --noproxy '*' --max-time 2 -w '\n%{http_code}' \
+                "http://127.0.0.1:${PREFIX_CACHE_SIM_PORT}/active_connections")
+            probe_code=${probe##*$'\n'}
+            probe_body=${probe%$'\n'*}
+            if [ "${probe_code}" = "200" ] && kill -0 "${PREFIX_CACHE_SIM_PID}" 2>/dev/null; then
+                worker_pid=$(printf '%s' "${probe_body}" | python3 -c \
+                    'import json,sys; print(str(json.load(sys.stdin).get("active_connections", "")).split(":")[0].strip())' \
+                    2>/dev/null)
+                if [ -n "${worker_pid}" ] && \
+                   [ "$(ps -o ppid= -p "${worker_pid}" 2>/dev/null | tr -d ' ')" = "${PREFIX_CACHE_SIM_PID}" ]; then
+                    return 0
+                fi
             fi
             if ! kill -0 "${PREFIX_CACHE_SIM_PID}" 2>/dev/null; then
                 echo "[WARNING] 模拟器在端口 ${PREFIX_CACHE_SIM_PORT} 提前退出，重试 ${attempt}/3"
@@ -57,6 +68,7 @@ start_prefix_cache_simulator() {
         sleep 0.2
     done
     echo "[ERROR] 模拟器启动失败，日志：${log_file}"
+    echo "[ERROR] 若日志为 JSONDecodeError，请检查 AISBENCH_SIM_PREFIX_CACHE_CONFIG 是否为合法 JSON"
     tail -n 5 "${log_file}" 2>/dev/null
     return 1
 }

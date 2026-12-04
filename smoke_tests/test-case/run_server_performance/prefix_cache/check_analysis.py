@@ -52,6 +52,8 @@ def main() -> int:
         errors.append("actual.global_queries 必须大于 0")
     baseline = (analysis.get("runtime") or {}).get("metrics_baseline") or {}
     baseline_by_dp = baseline.get("by_dp") or {}
+    if args.mode in ("cold", "warmup") and not baseline_by_dp:
+        errors.append("缺少 runtime.metrics_baseline.by_dp，基线断言会空转")
     if args.mode == "cold" and not (hit_rate or 0) > 0:
         errors.append(f"cold 用例 actual.global_hit_rate={hit_rate}，预期大于 0")
     if args.mode == "cold":

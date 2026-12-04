@@ -8,5 +8,5 @@ enable: y
 script:
   start: run.sh
   end: clean.sh
-timeout: 60
+timeout: 120
 rank_size: 3

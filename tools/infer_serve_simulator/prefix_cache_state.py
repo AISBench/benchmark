@@ -77,6 +77,8 @@ class PrefixCacheTracker:
         if not isinstance(labels, list):
             labels = [labels]
         self.engine_labels = [str(label) for label in labels]
+        if len(set(self.engine_labels)) != len(self.engine_labels):
+            raise ValueError(f"prefix cache engine_labels must be unique: {self.engine_labels}")
         self.token_mode = str(merged.get("token_mode", "whitespace"))
         self.chars_per_token = _positive_int(merged.get("chars_per_token"), 4)
         self._engines: dict[str, _EngineState] = {}
@@ -103,12 +105,16 @@ class PrefixCacheTracker:
             label = self.engine_labels[rank]
         else:
             label = f"engine-{rank}"
-            if label not in self._extra_labels:
-                logger.warning(
-                    "prefix cache rank %d exceeds engine_labels %s; reporting %s in /metrics",
-                    rank, self.engine_labels, label,
+            if label in self.engine_labels or label in self._extra_labels:
+                raise ValueError(
+                    f"prefix cache rank {rank} label {label!r} conflicts with "
+                    f"engine_labels {self.engine_labels}; configure one label per rank"
                 )
-                self._extra_labels.add(label)
+            logger.warning(
+                "prefix cache rank %d exceeds engine_labels %s; reporting %s in /metrics",
+                rank, self.engine_labels, label,
+            )
+            self._extra_labels.add(label)
         return self._engines.setdefault(label, _EngineState())
 
     @staticmethod

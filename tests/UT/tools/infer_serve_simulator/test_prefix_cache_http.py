@@ -44,6 +44,18 @@ class TestPrefixCacheHTTP:
         )
         assert response.status_code == 200
 
+    def _chat(self):
+        response = self.client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "qwen",
+                "messages": [{"role": "user", "content": PROMPT}],
+                "max_tokens": 1,
+                "stream": False,
+            },
+        )
+        assert response.status_code == 200
+
     def test_request_updates_metrics_and_reset_clears_them(self):
         self._complete()
         metrics = self.client.get("/metrics").get_data(as_text=True)
@@ -54,6 +66,11 @@ class TestPrefixCacheHTTP:
         assert _metric(metrics, "vllm:prefix_cache_queries_total", "engine-0") == 0
         assert _metric(metrics, "vllm:prefix_cache_hits_total", "engine-0") == 0
         assert _metric(metrics, "vllm:kv_cache_usage_perc", "engine-0") == 0
+
+    def test_chat_request_updates_metrics(self):
+        self._chat()
+        metrics = self.client.get("/metrics").get_data(as_text=True)
+        assert _metric(metrics, "vllm:prefix_cache_queries_total", "engine-0") > 0
 
     def test_rank_header_routes_to_matching_engine(self):
         configure_tracker({

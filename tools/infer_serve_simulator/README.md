@@ -81,6 +81,8 @@ engine 的缓存块集合，并在 `/metrics` 中追加以下指标（`engine` �
 - `vllm:kv_cache_usage_perc`
 
 `POST /reset_prefix_cache` 会清空全部缓存块并重置计数器，对应 vLLM 的同名端点语义。
+`/v1/completions` 与 `/v1/chat/completions` 都会记账；chat 请求按 `messages` 顺序拼接文本，
+近似 vLLM 渲染后的整段 prompt 前缀，以覆盖 `plugins/prefix_cache --mode mm` 的统计链路。
 前缀缓存统计保存在服务进程内，多 worker 之间无法共享，因此断言这些指标时须以
 `PROCESS_NUM=1` 启动模拟器；`smoke_tests/test-case/run_server_performance/prefix_cache/`
 下的用例会自行为每个用例启动一个单 worker 实例。

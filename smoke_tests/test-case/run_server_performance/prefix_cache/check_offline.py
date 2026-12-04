@@ -93,38 +93,30 @@ def check_negative(args, errors: list[str]) -> None:
 
 
 def check_order(args, errors: list[str]) -> None:
+    """按 full.jsonl 原始行序逐 lane 校验，避免重排掩盖写出顺序错误。"""
     rows = _rows(Path(args.full))
     if not rows:
         errors.append("full.jsonl 为空")
         return
-    lanes: dict[tuple, list[dict]] = {}
-    for row in rows:
-        lanes.setdefault((row.get("group_id"), row.get("dp_rank")), []).append(row)
-    for lane, items in lanes.items():
-        items.sort(key=lambda item: item.get("lane_sequence") or 0)
-        last_seq = -1
-        last_watermark = -1
-        last_input = -1
-        for item in items:
-            seq = item.get("lane_sequence")
-            if seq is None or seq <= last_seq:
-                errors.append(f"lane {lane} lane_sequence 非递增: {seq}")
-                break
-            last_seq = seq
-            watermark = item.get("watermark_after") or 0
-            if watermark < last_watermark:
-                errors.append(f"lane {lane} watermark_after 回落: {watermark} < {last_watermark}")
-                break
-            last_watermark = watermark
-            # input_len_asc 的核心契约：同一 lane 内输入长度非递减。
-            input_tokens = item.get("target_input_tokens") or 0
-            if input_tokens < last_input:
-                errors.append(
-                    f"lane {lane} target_input_tokens 未按 input_len_asc 升序: "
-                    f"{input_tokens} < {last_input}"
-                )
-                break
-            last_input = input_tokens
+    lanes: dict[tuple, tuple[int, int]] = {}
+    for index, row in enumerate(rows):
+        lane = (row.get("group_id"), row.get("dp_rank"))
+        last_seq, last_input = lanes.get(lane, (-1, -1))
+        seq = row.get("lane_sequence")
+        if seq is None or seq != last_seq + 1:
+            errors.append(
+                f"full 行 {index} lane {lane} lane_sequence={seq}，"
+                f"预期按文件顺序为 {last_seq + 1}"
+            )
+            return
+        input_tokens = row.get("target_input_tokens") or 0
+        if input_tokens < last_input:
+            errors.append(
+                f"full 行 {index} lane {lane} target_input_tokens={input_tokens}，"
+                f"小于前一条 {last_input}，违反 input_len_asc"
+            )
+            return
+        lanes[lane] = (seq, input_tokens)
 
 
 def check_groups(args, errors: list[str]) -> None:

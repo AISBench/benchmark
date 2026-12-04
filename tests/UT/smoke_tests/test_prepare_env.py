@@ -90,18 +90,20 @@ class PrepareEnvTest(unittest.TestCase):
         self.assertFalse(env.prepare(self.repo))
         self.assertTrue(self.stamp.is_file())
         calls = self.pip.call_args_list
-        self.assertEqual(len(calls), 6)
+        self.assertEqual(len(calls), 7)
         self.assertEqual(calls[1].args[0][4:-2], ['-e', '.', '--use-pep517'])
         self.assertEqual(calls[3].args[0][4:-2], ['-r', 'requirements/datasets/bfcl_dependencies.txt'])
         self.assertEqual(calls[4].args[0][4:-2], ['-r', 'tools/infer_serve_simulator/requirements.txt'])
-        for call in calls[:5]:
+        self.assertEqual(calls[5].args[0][4:-2], ['-e', 'plugins/prefix_cache', '--no-deps'])
+        for index, call in enumerate(calls[:6]):
             self.assertEqual(call.args[0][:4], [sys.executable, '-m', 'pip', 'install'])
             self.assertEqual(call.args[0][-2:], ['-c', 'requirements/smoke-constraints.txt'])
             self.assertEqual(call.kwargs['cwd'], self.repo)
-            self.assertNotIn('--no-deps', call.args[0])
             self.assertNotIn('--no-build-isolation', call.args[0])
-        self.assertEqual(calls[5].args[0], [sys.executable, '-m', 'pip', 'check'])
-        self.assertEqual(calls[5].kwargs['cwd'], self.repo)
+            if index != 5:
+                self.assertNotIn('--no-deps', call.args[0])
+        self.assertEqual(calls[6].args[0], [sys.executable, '-m', 'pip', 'check'])
+        self.assertEqual(calls[6].kwargs['cwd'], self.repo)
         self.pip.reset_mock()
         self.assertTrue(env.prepare(self.repo))
         self.pip.assert_not_called()
@@ -147,7 +149,7 @@ class PrepareEnvTest(unittest.TestCase):
         env.prepare(self.repo)
         self.pip.reset_mock()
         self.assertFalse(env.prepare(self.repo, force=True))
-        self.assertEqual(self.pip.call_count, 6)
+        self.assertEqual(self.pip.call_count, 7)
 
     def test_every_input_and_recursive_requirements_invalidate(self):
         self.put('smoke_tests/requirements.txt', '-r nested.txt\n')
@@ -165,7 +167,7 @@ class PrepareEnvTest(unittest.TestCase):
                 self.put(name, old + '\n# changed\n')
                 self.pip.reset_mock()
                 self.assertFalse(env.prepare(self.repo))
-                self.assertEqual(self.pip.call_count, 6)
+                self.assertEqual(self.pip.call_count, 7)
 
     def test_source_changes_stay_editable_without_reinstall(self):
         env.prepare(self.repo)
@@ -181,7 +183,7 @@ class PrepareEnvTest(unittest.TestCase):
             self.distributions[:] = remaining
             self.pip.reset_mock()
             self.assertFalse(env.prepare(self.repo))
-            self.assertEqual(self.pip.call_count, 6)
+            self.assertEqual(self.pip.call_count, 7)
 
     def test_missing_metadata_or_wrong_editable_never_stamps(self):
         for broken in ([], [self.dist('example')],
@@ -194,7 +196,7 @@ class PrepareEnvTest(unittest.TestCase):
                 self.distributions[:] = broken
                 self.pip.reset_mock()
                 self.assertFalse(env.prepare(self.repo))
-                self.assertEqual(self.pip.call_count, 6)
+                self.assertEqual(self.pip.call_count, 7)
                 self.assertFalse(self.stamp.exists())
 
     def test_editable_proof_rejects_wrong_root_noneditable_and_malformed_url(self):
@@ -220,7 +222,7 @@ class PrepareEnvTest(unittest.TestCase):
                                          if key == 'METADATA' else original(key))
         self.pip.reset_mock()
         self.assertFalse(env.prepare(self.repo))
-        self.assertEqual(self.pip.call_count, 6)
+        self.assertEqual(self.pip.call_count, 7)
 
     def test_each_failed_stage_removes_old_stamp_and_fails_fast(self):
         for failed in range(5):
@@ -246,14 +248,14 @@ class PrepareEnvTest(unittest.TestCase):
         self.pip.reset_mock()
         with mock.patch.object(env, 'environment_identity', return_value=dict(original, prefix='other')):
             self.assertFalse(env.prepare(self.repo))
-        self.assertEqual(self.pip.call_count, 6)
+        self.assertEqual(self.pip.call_count, 7)
         # Identical tracked files in another checkout still need their own stamp.
         other = self.repo.parent / 'other'
         shutil.copytree(self.repo, other)
         self.distributions[:] = [self.dist('ais_bench_benchmark', repo=other), self.dist('example')]
         self.pip.reset_mock()
         self.assertFalse(env.prepare(other))
-        self.assertEqual(self.pip.call_count, 6)
+        self.assertEqual(self.pip.call_count, 7)
         self.pip.reset_mock()
         self.assertTrue(env.prepare(other))
         self.pip.assert_not_called()
@@ -343,7 +345,7 @@ class PrepareEnvTest(unittest.TestCase):
         with mock.patch.object(env, '__file__', str(helper)), mock.patch.object(
                 env.metadata, 'distributions', side_effect=distributions):
             self.assertFalse(env.prepare(self.repo))
-            self.assertEqual(self.pip.call_count, 6)
+            self.assertEqual(self.pip.call_count, 7)
             stamp = self.stamp
             self.assertTrue(stamp.is_file())
             self.assertTrue(source.is_dir())
@@ -387,7 +389,7 @@ class PrepareEnvTest(unittest.TestCase):
         self.put('smoke_tests/requirements.txt',
                  '-r https://user:private-token@example.invalid/requirements.txt\n')
         env.prepare(self.repo)
-        self.assertEqual(self.pip.call_count, 6)
+        self.assertEqual(self.pip.call_count, 7)
         self.assertFalse(self.stamp.exists())
         self.assertIn('non-local/unresolved requirements include', self.output.getvalue())
         self.assertNotIn('private-token', self.output.getvalue())
@@ -399,7 +401,7 @@ class PrepareEnvTest(unittest.TestCase):
             helper.write_text('# helper version 2\n', encoding='utf-8')
             self.pip.reset_mock()
             self.assertFalse(env.prepare(self.repo))
-            self.assertEqual(self.pip.call_count, 6)
+            self.assertEqual(self.pip.call_count, 7)
             (self.repo / env.REQUIREMENTS[0]).unlink()
             self.pip.reset_mock()
             with self.assertRaises(OSError):
@@ -414,7 +416,7 @@ class PrepareEnvTest(unittest.TestCase):
         config.write_text('[global]\nconstraint = external.txt\n', encoding='utf-8')
         self.pip.reset_mock()
         self.assertFalse(env.prepare(self.repo))
-        self.assertEqual(self.pip.call_count, 6)
+        self.assertEqual(self.pip.call_count, 7)
         self.assertFalse(self.stamp.exists())
 
     def test_external_pip_constraints_bypass_warm_cache(self):
@@ -423,7 +425,7 @@ class PrepareEnvTest(unittest.TestCase):
             with self.subTest(name=name), mock.patch.dict(env.os.environ, {name: 'external.txt'}):
                 self.pip.reset_mock()
                 self.assertFalse(env.prepare(self.repo))
-                self.assertEqual(self.pip.call_count, 6)
+                self.assertEqual(self.pip.call_count, 7)
                 self.assertFalse(self.stamp.exists())
 
     def test_platform_lock_is_held_and_released_on_failure(self):
@@ -503,7 +505,7 @@ class PrepareEnvTest(unittest.TestCase):
                 with self.assertRaises(subprocess.CalledProcessError):
                     env.prepare(self.repo, force=forced)
                 self.assertFalse(self.stamp.exists())
-                self.assertEqual(self.pip.call_count, 6)
+                self.assertEqual(self.pip.call_count, 7)
                 self.pip.reset_mock()
 
     def test_old_unvalidated_schema_is_reinstalled_and_checked(self):
@@ -513,7 +515,7 @@ class PrepareEnvTest(unittest.TestCase):
         self.stamp.write_text(json.dumps(stamp), encoding='utf-8')
         self.pip.reset_mock()
         self.assertFalse(env.prepare(self.repo))
-        self.assertEqual(self.pip.call_count, 6)
+        self.assertEqual(self.pip.call_count, 7)
         self.assertEqual(json.loads(self.stamp.read_text())['schema'], env.STAMP_SCHEMA)
         self.assertIn('unsupported stamp schema', self.output.getvalue())
 
@@ -546,7 +548,7 @@ class PrepareEnvTest(unittest.TestCase):
                 with self.assertRaises(subprocess.CalledProcessError):
                     env.prepare(self.repo)
                 self.assertFalse(self.stamp.exists())
-        self.assertEqual(self.pip.call_count, 12)
+        self.assertEqual(self.pip.call_count, 14)
 
     def test_shared_python_is_rejected_before_cache_or_install(self):
         with mock.patch.object(env, 'require_isolated_environment', REAL_ISOLATION_CHECK), \
