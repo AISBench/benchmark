@@ -494,6 +494,23 @@ class TestVLLMCustomAPI(unittest.TestCase):
         result = model.get_prompt_logprobs(data)
         self.assertEqual(result, [{"1": {"logprob": -0.5}}])
 
+    def test_get_prompt_logprobs_first_choice_null_falls_through(self):
+        """第一条 choice 的 prompt_logprobs 为 null、第二条有可用 list 时应取第二条。
+
+        网关/代理可能对 choices[0] 不返回 prompt_logprobs 字段；取 prompt_logprobs[0]
+        盲判会把本可完成的 PPL 降级成 PPL_COMPUTE_ERROR_NO_VALID_TOKENS。
+        """
+        model = VLLMCustomAPI(**self.default_kwargs)
+
+        data = {
+            "choices": [
+                {"prompt_logprobs": None},
+                {"prompt_logprobs": [{"1": {"logprob": -0.5}}]},
+            ]
+        }
+        result = model.get_prompt_logprobs(data)
+        self.assertEqual(result, [{"1": {"logprob": -0.5}}])
+
     def test_get_prompt_logprobs_choices_null(self):
         """``{"choices": null}`` (200 + JSON null) must not raise TypeError.
 

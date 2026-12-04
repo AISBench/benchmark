@@ -212,8 +212,11 @@ class VLLMCustomAPI(BaseAPIModel):
                 f"usage={data.get('usage')}"
             )
             return []
-        lp = prompt_logprobs[0]
-        return lp if isinstance(lp, list) else []
+        # Pick the first choice whose prompt_logprobs is a usable list. Some
+        # gateways/proxies omit prompt_logprobs on choices[0] but populate it on
+        # a later choice, so taking prompt_logprobs[0] blindly would degrade a
+        # computable PPL to PPL_COMPUTE_ERROR_NO_VALID_TOKENS.
+        return next((item for item in prompt_logprobs if isinstance(item, list)), [])
 
 class VLLMCustomAPIStream(VLLMCustomAPI):
 
