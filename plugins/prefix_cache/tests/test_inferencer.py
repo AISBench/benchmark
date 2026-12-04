@@ -21,6 +21,7 @@ class _FakeGenInferencer:
     events = []
     fail_sequences = set()
     base_data_list = []
+    on_start = None
 
     def __init__(self, *args, **kwargs):
         self.init_args = args
@@ -33,6 +34,8 @@ class _FakeGenInferencer:
         sequence = int(data["lane_sequence"])
         input_length = int(data["input_length"])
         self.events.append(("start", data.get("group_id"), data.get("dp_rank"), sequence, input_length))
+        if self.on_start is not None:
+            await self.on_start(data)
         await asyncio.sleep(0)
         if sequence in self.fail_sequences:
             self.events.append(("fail", data.get("group_id"), data.get("dp_rank"), sequence, input_length))
@@ -167,7 +170,7 @@ class PrefixCacheInferencerTest(unittest.TestCase):
         async def exercise():
             t1 = asyncio.create_task(inferencer.do_request({"cache_mode": "warmup", "group_id": "g0", "dp_rank": 0, "lane_sequence": 2, "input_length": 32}, None, None))
             t2 = asyncio.create_task(inferencer.do_request({"group_id": "g0", "dp_rank": 0, "lane_sequence": 0, "input_length": 8}, None, None))
-            return await asyncio.gather(t1, t2)
+            return await asyncio.wait_for(asyncio.gather(t1, t2), timeout=1.0)
 
         self.assertEqual(asyncio.run(exercise()), [2, 0])
         self.assertEqual(_FakeGenInferencer.events[:2], [("start", "g0", 0, 2, 32), ("start", "g0", 0, 0, 8)])
@@ -178,19 +181,40 @@ class PrefixCacheInferencerTest(unittest.TestCase):
         _FakeGenInferencer.events, _FakeGenInferencer.fail_sequences = [], {0}
 
         async def exercise():
+            rank0_started = asyncio.Event()
+            rank1_started = asyncio.Event()
+
+            async def barrier(data):
+                if data["lane_sequence"] != 0:
+                    return
+                if data["dp_rank"] == 0:
+                    rank0_started.set()
+                    await asyncio.wait_for(rank1_started.wait(), timeout=1.0)
+                elif data["dp_rank"] == 1:
+                    rank1_started.set()
+                    await asyncio.wait_for(rank0_started.wait(), timeout=1.0)
+
+            _FakeGenInferencer.on_start = staticmethod(barrier)
             a1 = asyncio.create_task(inferencer.do_request({"cache_mode": "cold", "group_id": "g0", "dp_rank": 0, "lane_sequence": 1, "input_length": 16}, None, None))
             a0 = asyncio.create_task(inferencer.do_request({"cache_mode": "cold", "group_id": "g0", "dp_rank": 0, "lane_sequence": 0, "input_length": 8}, None, None))
             b0 = asyncio.create_task(inferencer.do_request({"cache_mode": "cold", "group_id": "g0", "dp_rank": 1, "lane_sequence": 0, "input_length": 8}, None, None))
-            return await asyncio.gather(a0, a1, b0, return_exceptions=True)
+            return await asyncio.wait_for(asyncio.gather(a0, a1, b0, return_exceptions=True), timeout=1.0)
 
         try:
             outcomes = asyncio.run(exercise())
         finally:
             _FakeGenInferencer.fail_sequences = set()
+            _FakeGenInferencer.on_start = None
 
         self.assertIsInstance(outcomes[0], RuntimeError)
+        self.assertEqual(str(outcomes[0]), "boom-0")
         self.assertEqual(outcomes[1], 1)
         self.assertIsInstance(outcomes[2], RuntimeError)
+        self.assertEqual(str(outcomes[2]), "boom-0")
+        self.assertEqual(
+            set(_FakeGenInferencer.events[:2]),
+            {("start", "g0", 0, 0, 8), ("start", "g0", 1, 0, 8)},
+        )
         lane_a_events = [e for e in _FakeGenInferencer.events if e[2] == 0]
         self.assertEqual(lane_a_events, [("start", "g0", 0, 0, 8), ("fail", "g0", 0, 0, 8), ("start", "g0", 0, 1, 16), ("end", "g0", 0, 1, 16)])
 
