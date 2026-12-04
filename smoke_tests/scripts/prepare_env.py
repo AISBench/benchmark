@@ -35,6 +35,7 @@ REQUIREMENTS = (
     'smoke_tests/requirements.txt', 'requirements.txt',
     'requirements/runtime.txt', 'requirements/extra.txt',
     'requirements/datasets/bfcl_dependencies.txt',
+    'requirements/response_anomaly.txt',
     'tools/infer_serve_simulator/requirements.txt',
     'requirements/smoke-constraints.txt',
 )
@@ -315,10 +316,12 @@ def install(repo):
         ['-r', 'requirements/extra.txt'],
         ['-r', 'requirements/datasets/bfcl_dependencies.txt'],
         ['-r', 'tools/infer_serve_simulator/requirements.txt'],
+        ['-r', 'requirements/response_anomaly.txt'],
     )
+    total = len(stages)
     for index, args in enumerate(stages, 1):
         started = time.monotonic()
-        print('[dependencies] stage {}/5: {}'.format(index, ' '.join(args)), flush=True)
+        print('[dependencies] stage {}/{}: {}'.format(index, total, ' '.join(args)), flush=True)
         subprocess.check_call([sys.executable, '-m', 'pip', 'install', *args,
                                '-c', 'requirements/smoke-constraints.txt'], cwd=repo)
         print('[dependencies] stage {} finished in {:.2f}s'.format(
@@ -366,7 +369,7 @@ def prepare(repo, force=False):
             expected = {'schema': STAMP_SCHEMA, 'inputs': fingerprint, 'installed': state}
             if not force and fingerprint and state and stamp == expected:
                 print('[dependencies] cache hit: setup inputs and installed metadata match; '
-                      'skipping all five pip stages', flush=True)
+                      'skipping all six pip stages', flush=True)
                 return True
             if force:
                 reason = 'forced reinstall'
@@ -386,7 +389,7 @@ def prepare(repo, force=False):
                 reason = 'invalid successful stamp'
             # Remove even an old stamp before any potentially partial install.
             path.unlink(missing_ok=True)
-            print('[dependencies] cache miss: ' + reason + '; installing all five pip stages',
+            print('[dependencies] cache miss: ' + reason + '; installing all six pip stages',
                   flush=True)
             install(repo)
             # A successful pip install can still leave incompatible distributions.

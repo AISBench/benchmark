@@ -13,3 +13,8 @@ numpy==1.26.4
 pathlib==1.0.1
 mpmath==1.3.0
 typer==0.16.0
+
+# Keep response_anomaly (mindstudio-probe -> tensorboard/matplotlib) aligned
+# with BFCL (google-cloud-aiplatform==1.93.1 -> protobuf<7) and runtime Pillow.
+protobuf<7.0.0
+Pillow==11.2.1
