@@ -998,13 +998,23 @@ class ConfigManager:
             from ais_bench.benchmark.datasets.custom import make_custom_dataset_config
             if self.args.custom_dataset_path is None:
                 raise CommandError(TMAN_CODES.CMD_MISS_REQUIRED_ARG, 'You must specify a custom dataset path, or specify --datasets.')
-            dataset = {'path': self.args.custom_dataset_path}
+            # 将用户传入的相对路径或 ~ 路径相对于当前工作目录解析为绝对路径，避免后续加载时误拼 benchmark 目录
+            custom_dataset_path = (
+                osp.abspath(osp.expanduser(self.args.custom_dataset_path))
+                if self.args.custom_dataset_path
+                else self.args.custom_dataset_path
+            )
+            dataset = {'path': custom_dataset_path}
             if self.args.custom_dataset_infer_method is not None:
                 dataset['infer_method'] = self.args.custom_dataset_infer_method
             if self.args.custom_dataset_data_type is not None:
                 dataset['data_type'] = self.args.custom_dataset_data_type
             if self.args.custom_dataset_meta_path is not None:
-                dataset['meta_path'] = self.args.custom_dataset_meta_path
+                dataset['meta_path'] = (
+                    osp.abspath(osp.expanduser(self.args.custom_dataset_meta_path))
+                    if self.args.custom_dataset_meta_path
+                    else self.args.custom_dataset_meta_path
+                )
             dataset = make_custom_dataset_config(dataset)
             datasets.append(dataset)
         return datasets
