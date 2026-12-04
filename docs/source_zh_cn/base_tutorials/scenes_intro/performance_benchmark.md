@@ -131,13 +131,13 @@ outputs/default/20251106_103326/logs/infer/vllm-api-stream-chat/demo_gsm8k.out
 ### 性能细节查看
 执行AISBench命令后，任务执行更多细节最终会落盘在`Base path`（`outputs/default/20251106_103326`）
 
-命令执行结束后`outputs/default/20250628_151326`中的任务执行的细节如下所示：
+命令执行结束后`outputs/default/20251106_103326`中的任务执行的细节如下所示：
 ```shell
 20251106_103326          # 每次实验基于时间戳生成的唯一目录
 ├── configs               # 自动存储的所有已转储配置文件
 ├── logs                  # 执行过程中日志，命令中如果加--debug，不会有过程日志落盘（都直接打印出来了）
-│   └── performance/      # 推理阶段的日志文件
-└── performance           # 性能测评结果
+│   └── infer/            # 推理阶段的日志文件
+└── performances/         # 性能测评结果
 │    └── vllm-api-stream-chat/          # “服务化模型配置”名称，对应模型任务配置文件中models的 abbr参数
 │         ├── demo_gsm8k.csv          # 单次请求性能输出（CSV），与性能结果打屏中的Performance Parameters表格一致
 │         ├── demo_gsm8k.json         # 端到端性能输出（JSON），与性能结果打屏中的Common Metric表格一致
@@ -356,7 +356,7 @@ ais_bench --models vllm_api_general_stream vllm_api_stream_chat --datasets gsm8k
 20251106_110904/     # 任务创建时间对应的输出目录
 ├── configs          # 模型任务、数据集任务和结构呈现任务对应的配置文件合成的一个配置件
 ├── logs             # 包含推理与精度评估阶段的日志，命令加--debug时会直接打屏不会生成落盘文件
-│   └── performance  # 推理阶段的日志文件
+│   └── infer/       # 推理阶段的日志文件
 └── performances     # 性能测评结果
     ├── vllm-api-general-stream            # “服务化模型配置”名称，对应模型任务配置文件中models的 abbr参数
     │   ├── aime2024.csv            # 单次请求性能输出（CSV），与性能结果打屏中的Performance Parameters表格一致
@@ -527,7 +527,7 @@ models = [
 ais_bench --models  vllm_api_stream_chat --datasets synthetic_gen_string -m perf --path /path/to/model
 ```
 
-完成后，输出目录结构同[多任务测评](#多任务测评)章节所示，会在 performance/vllm-api-stream-chat/synthetic* 下生成相应的 CSV/JSON/HTML 文件。
+本例运行完成后，可在时间戳目录的 `performances/vllm-api-stream-chat/` 下查看 `synthetic.json` 和 `synthetic.csv`。如果生成了请求时间线图，`synthetic_plot.html` 也保存在该目录。
 
 > ⚠️ 注意：
 > - 部分服务化后端不支持 `ignore_eos` 后处理参数，此时实际输出的 `Token` 数可能无法达到所配置的最大输出长度，需要通过其他后处理参数的配置达到最大输出长度（例如限定最小输出的后处理参数等）。
@@ -805,7 +805,7 @@ graph LR;
 ```
 执行流程的每个环节是独立解耦的，计算和汇总可以基于性能采样的结果反复执行。如果直接打印出的性能数据不包含相关维度的数据（例如缺少percentage 95%的数据），就需要做一些配置修改来重计算，具体操作如下。
 
-假设上次执行性能测评的命令是：
+重算时需要复用相同模型和数据集的一次 `--mode perf` 运行。请将下文的 `20251106_103326` 替换为那次运行的 `Base path` 中的时间戳。假设上次运行的命令如下：
 
 ::::{tab-set}
 :::{tab-item} ⭐ 推荐：使用自定义配置文件
@@ -813,7 +813,7 @@ graph LR;
 ```bash
 ais_bench ais_bench/configs/performance_benchmark/single_task_zh_cn.py --mode perf
 ```
-打印出的`Performance Parameters`表格如下所示：
+以下摘自另一组 `vllm-api-general-stream/gsm8k` 测评，展示默认的 `Performance Parameters` 列：
 ```bash
 [2025-11-06 11:11:33,463] [ais_bench] [INFO] Performance Results of task: vllm-api-general-stream/gsm8k:
 ╒══════════════════════════╤═════════╤═════════════════╤════════════════╤═════════════════╤═════════════════╤═════════════════╤════════════════╤═════════════════╤══════╕
@@ -853,11 +853,11 @@ models = vllm_api_stream_chat
 
 其中`stats_list`中最多同时承载8个性能维度的数据。
 
-修改完毕后可以执行如下命令重计算性能指标（`--mode perf_viz --pressure --reuse` 是公共参数，使用自定义配置文件时仍可通过命令行追加）：
+修改完毕后，执行以下命令重算性能指标：
 
 ```bash
 ## 注意必须指定 --mode perf_viz 以触发重计算
-ais_bench ais_bench/configs/performance_benchmark/perf_recalculate_zh_cn.py --mode perf_viz --pressure --debug --reuse 20250628_151326
+ais_bench ais_bench/configs/performance_benchmark/perf_recalculate_zh_cn.py --mode perf_viz --reuse 20251106_103326
 ```
 
 :::
@@ -866,7 +866,7 @@ ais_bench ais_bench/configs/performance_benchmark/perf_recalculate_zh_cn.py --mo
 ```bash
 ais_bench --models vllm_api_stream_chat --datasets demo_gsm8k_gen_4_shot_cot_chat_prompt --mode perf
 ```
-打印出的`Performance Parameters`表格如下所示：
+以下摘自另一组 `vllm-api-general-stream/gsm8k` 测评，展示默认的 `Performance Parameters` 列：
 ```bash
 [2025-11-06 11:11:33,463] [ais_bench] [INFO] Performance Results of task: vllm-api-general-stream/gsm8k:
 ╒══════════════════════════╤═════════╤═════════════════╤════════════════╤═════════════════╤═════════════════╤═════════════════╤════════════════╤═════════════════╤══════╕
@@ -906,11 +906,11 @@ summarizer = dict(
 
 ```bash
 ## 注意必须指定--summarizer default_perf
-ais_bench --models vllm_api_stream_chat --datasets demo_gsm8k_gen_4_shot_cot_chat_prompt --summarizer default_perf --mode perf_viz --pressure --debug --reuse 20250628_151326
+ais_bench --models vllm_api_stream_chat --datasets demo_gsm8k_gen_4_shot_cot_chat_prompt --summarizer default_perf --mode perf_viz --reuse 20251106_103326
 ```
 :::
 ::::
-性能结果打屏如下：
+以下为另一组 `vllm-api-general-stream/gsm8k` 测评的输出节选，可看到新增的 `P95` 列：
 ```bash
 [2025-11-06 11:11:33,463] [ais_bench] [INFO] Performance Results of task: vllm-api-general-stream/gsm8k:
 ╒══════════════════════════╤═════════╤════════════════╤═════════════════╤═════════════════╤════════════════╤═════════════════╤═════╕
@@ -926,16 +926,16 @@ ais_bench --models vllm_api_stream_chat --datasets demo_gsm8k_gen_4_shot_cot_cha
 [2025-11-06 11:11:33,468] [ais_bench] [INFO] Performance Result files located in outputs/default/20251106_110904/performances/vllm-api-general-stream.
 
 ```
-> ⚠️  `20251106_110904/performance/`下`gsm8kdataset.csv`，`gsm8kdataset_details.json`和`gsm8kdataset_plot.html`会重新生成（覆盖原有的）。
+本例重算时会读取已有推理数据，更新复用目录 `performances/vllm-api-stream-chat/` 下的 `demo_gsm8k.json` 和 `demo_gsm8k.csv`。可在 CSV 中确认是否有配置的 `P95` 列。
 
 ## 服务化性能测试规格说明
 | 项目 | 运行条件 |
 | --- | --- |
-| 服务 | 服务已启动，模型配置的地址和端口与服务一致 |
+| 服务 | 启动服务，并将模型配置指向实际的服务地址和端口。快速入门使用 `host_ip` 和 `host_port`。 |
 | 上下文 | `max-model-len` 至少覆盖输入与输出长度之和 |
 | 网络 | 测评机能连接服务地址 |
 | 并发 | 按服务承载能力设置并发量，避免请求超时 |
-| 输出 | 在本次运行的时间戳目录中查看配置、日志、预测、结果、汇总和性能明细 |
+| 输出 | 在本次运行的时间戳目录下，`performances/<model_abbr>/` 中的 `<dataset_abbr>.json` 保存总体指标，`<dataset_abbr>.csv` 保存性能参数。 |
 
 服务化性能测试的规模决定了AISBench评测工具的资源占用。以[自定义序列长度测评](#自定义序列长度测评)为例，测试规模主要由总请求条数（`RequestCount`）、数据集输入tokens长度（`Input`）,输出tokens长度（`Output`）决定。在`Intel(R) Xeon(R) Platinum 8480P`型号cpu上测试，典型测试规模下资源的占用大致如下：
 |总请求条数（`RequestCount`）|数据集输入tokens长度（`Input`）|tokens长度（`Output`）|最大内存占用(GB)|最大磁盘占用(GB)|性能数据计算时间(s)|备注|

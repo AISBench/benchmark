@@ -44,13 +44,13 @@ After the service is started, the following **custom configuration file** can be
   models[0]["host_port"] = 8080
   models[0]["max_out_len"] = 1024
   models[0]["batch_size"] = 50
-  models[0]["request_rate"] = 1  # Request sending frequency: send 1 request to the server every 1/request_rate seconds; if less than 0.001, all requests are sent at once
+  models[0]["request_rate"] = 1  # Target request rate in requests per second
   models[0]["generation_kwargs"] = dict(temperature=0.01, ignore_eos=True)  # When testing performance and needing to limit the output length, ignore_eos must be set to True
 
   work_dir = "outputs/default/"
   ```
 
-- Execution command (you can also append `--num-prompts N` to limit the number of requests sent):
+- Execution command (you can also append `--num-prompts N` to limit the number of input samples):
   ```bash
   ais_bench ais_bench/configs/performance_benchmark/performance_qwen2_7b_sharegpt.py --mode perf --path /path/to/model
   ```
@@ -176,14 +176,14 @@ The on-screen performance results are displayed as follows:
 
 After executing the AISBench command, more details of task execution will eventually be saved to the `Base path` (`outputs/default/20251106_103326`).
 
-After the command execution ends, the task execution details in `outputs/default/20250628_151326` are as follows:
+After the command execution ends, the task execution details in `outputs/default/20251106_103326` are as follows:
 
 ```shell
 20251106_103326          # Unique directory generated based on timestamp for each experiment
 ├── configs               # Automatically stored configuration files of all dumped configurations
 ├── logs                  # Logs during execution; if --debug is added to the command, there will be no on-disk logs (all printed directly)
-│   └── performance/      # Log files from the inference phase
-└── performance           # Performance evaluation results
+│   └── infer/            # Log files from the inference phase
+└── performances/         # Performance evaluation results
     └── vllm-api-stream-chat/          # "Service-oriented model configuration" name, corresponding to the abbr parameter of models in the model task configuration file
         ├── demo_gsm8k.csv          # Single-request performance output (CSV), consistent with the Performance Parameters table in the on-screen performance results
         ├── demo_gsm8k.json         # End-to-end performance output (JSON), consistent with the Common Metric table in the on-screen performance results
@@ -310,7 +310,7 @@ from ais_bench.benchmark.runners.local import LocalRunner
 from ais_bench.benchmark.tasks import OpenICLApiInferTask
 
 with read_base():
-    from ais_bench.benchmark.configs.summarizers.example import summarizer
+    from ais_bench.benchmark.configs.summarizers.perf.default_perf import summarizer
     from ais_bench.benchmark.configs.datasets.gsm8k.gsm8k_gen_4_shot_cot_str import gsm8k_datasets
     from ais_bench.benchmark.configs.datasets.aime2024.aime2024_gen_0_shot_str import aime2024_datasets
     from ais_bench.benchmark.configs.models.vllm_api.vllm_api_general_stream import models as vllm_api_general_stream
@@ -573,6 +573,8 @@ Set `generation_kwargs.ignore_eos=True` on a vLLM endpoint to prevent early term
 ```bash
 ais_bench --models vllm_api_stream_chat --datasets synthetic_gen_string -m perf --path /path/to/model
 ```
+
+For this command, open `synthetic.json` and `synthetic.csv` under `performances/vllm-api-stream-chat/` in the timestamped run directory. If a timeline is generated, it is saved alongside them as `synthetic_plot.html`.
 
 It is not supported to specify multiple synthetic datasets with different lengths in a single command. It is recommended to use a custom configuration file.
 
@@ -864,11 +866,13 @@ models[0]["generation_kwargs"] = dict(temperature=0.01, ignore_eos=True)
 work_dir = "outputs/default/"
 ```
 
-Execution command (`--mode perf_viz` and `--reuse` are common parameters, and can still be appended through the command line when using a custom configuration file):
+Reuse a previous `--mode perf` run with the same model and dataset. Replace `20251106_103326` with the timestamp from that run's `Base path`:
 
 ```bash
-ais_bench ais_bench/configs/performance_benchmark/performance_re_eval.py --mode perf_viz --reuse 20250628_151326
+ais_bench ais_bench/configs/performance_benchmark/performance_re_eval.py --mode perf_viz --reuse 20251106_103326
 ```
+
+In this example, recalculation reads the saved inference data and updates `demo_gsm8k.json` and `demo_gsm8k.csv` under `performances/vllm-api-stream-chat/` in the reused run directory. Check the CSV for the requested `P95` column.
 
 ## Specifications
 
@@ -876,11 +880,11 @@ The following specifications are required when using AISBench for performance ev
 
 | Item | Specification |
 | --- | --- |
-| Service Status | The service must be running normally, and the listening port is consistent with the `url` field in the configuration |
+| Service Status | Start the service and point the model configuration to its address and port. The quick start uses `host_ip` and `host_port`. |
 | `max-model-len` | Must be greater than or equal to `prompt length + output length`, otherwise the service will reject the request |
 | Network | The evaluation machine needs to be able to access the service address normally |
 | Concurrency | The number of concurrent evaluations should not exceed the service's processing capacity to avoid request timeout/failure |
-| Output Directory | Each task generates a timestamp directory containing `configs/`, `logs/`, `predictions/`, `results/`, `summary/`, `performances/` |
+| Output Directory | In the timestamped run directory, `performances/<model_abbr>/` contains `<dataset_abbr>.json` (common metrics) and `<dataset_abbr>.csv` (performance parameters). |
 
 The following client resource measurements were taken on an Intel Xeon Platinum 8480P. Input and output lengths are in tokens. Calculation time covers performance statistics.
 
