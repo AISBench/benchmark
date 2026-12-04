@@ -16,7 +16,7 @@ vllm serve Qwen/Qwen2.5-7B-Instruct --port 8080 --max-model-len 4096
 
 ShareGPT 和合成数据集需要在运行 AISBench 的机器上读取分词器。请将以下命令中的 `/path/to/model` 替换为与部署模型对应、包含分词器的本地目录。
 
-服务就绪并准备好 ShareGPT 数据集后，运行以下配置。它默认连接本机 8080 端口，以每秒 1 个请求发送，`batch_size` 为 50。可追加 `--num-prompts N` 限制样本数，在本次运行的 `summary/` 目录查看结果。
+服务就绪并准备好 ShareGPT 数据集后，运行以下配置。它默认连接本机 8080 端口，以每秒 1 个请求发送，`batch_size` 为 50。可追加 `--num-prompts N` 限制样本数。测评完成后，在本次运行的时间戳目录下打开 `performances/<model_abbr>/`，查看性能汇总文件 `<dataset_abbr>.json` 和 `<dataset_abbr>.csv`。
 
 ```bash
 ais_bench ais_bench/configs/performance_benchmark/performance_qwen2_7b_sharegpt.py --mode perf --path /path/to/model

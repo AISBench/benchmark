@@ -55,7 +55,7 @@ After the service is started, the following **custom configuration file** can be
   ais_bench ais_bench/configs/performance_benchmark/performance_qwen2_7b_sharegpt.py --mode perf --path /path/to/model
   ```
 
-After the task is completed, you can view the performance result report in the `summary/` directory under the task output directory.
+After the run finishes, open `performances/<model_abbr>/` in the timestamped output directory. The performance summary for each dataset is saved as `<dataset_abbr>.json` and `<dataset_abbr>.csv`.
 
 ### Command Meaning
 
