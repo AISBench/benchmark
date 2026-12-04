@@ -1,0 +1,12 @@
+case_type: benchmark
+case_group:
+  - run_other_commands
+  - common_commands
+  - short
+case_name: herding_coreset_selector
+enable: y
+script:
+  start: run.sh
+  end: clean.sh
+timeout: 15
+rank_size: 3
