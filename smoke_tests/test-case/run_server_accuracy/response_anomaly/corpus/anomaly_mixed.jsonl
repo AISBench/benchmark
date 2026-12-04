@@ -1,0 +1,4 @@
+{"question": "What is 1 + 1?", "answer": "2"}
+{"question": "[SMOKE_ANOMALY_GARBLED] What is 2 + 2?", "answer": "4"}
+{"question": "[SMOKE_ANOMALY_REPETITION] What is 3 + 3?", "answer": "6"}
+{"question": "What is 4 + 4?", "answer": "8"}

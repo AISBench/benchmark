@@ -97,7 +97,9 @@ class TestTasksMonitor(unittest.TestCase):
         self.assertEqual(monitor.output_path, self.output_path)
         self.assertFalse(monitor.is_debug)
         self.assertEqual(monitor.refresh_interval, 0.5)
-        mock_makedirs.assert_called_once()
+        mock_makedirs.assert_called_once_with(
+            monitor.tmp_file_path, mode=0o750, exist_ok=True
+        )
 
     @patch('ais_bench.benchmark.runners.base.os.path.exists', return_value=True)
     @patch('ais_bench.benchmark.runners.base.os.listdir', return_value=[])
