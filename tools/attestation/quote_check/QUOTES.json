@@ -1,5 +1,5 @@
 {
- "note": "本包内每条'逐字'引文的出处对照表。verify_quotes.py 会逐条去源里找原句。任何人都可以改这个文件、加自己的条目再跑一遍。",
+ "note": "本包内每条'逐字'引文的出处对照表。verify_quotes.py 会逐条去源里找原句。任何人都可以改这个文件、加自己的条目再跑一遍。 2026-12-05：新增 Q10–Q15，把 14 条最佳实践里 5 条\"抄自来源\"的做法挂到原句上。",
  "quotes": [
   {
    "id": "Q01",
@@ -45,6 +45,36 @@
    "id": "Q09",
    "quote": "AISBench推理基准的参考实现，来自各企业贡献者与个人贡献者贡献。",
    "source": "https://gitee.com/organizations/aisbench/projects"
+  },
+  {
+   "id": "Q10",
+   "quote": "In each round, up to two submissions will be audited: one at random from all submissions, and either zero or one selected by the review committee.",
+   "source": "https://raw.githubusercontent.com/mlcommons/inference_policies/master/inference_rules.adoc",
+   "note": "B01/B02 的\"抽检\"依据"
+  },
+  {
+   "id": "Q11",
+   "quote": "An audit is expected to be completed within a 90 day period. Audits failing to meet this timeline can be requested to be invalidated by the auditee.",
+   "source": "https://raw.githubusercontent.com/mlcommons/inference_policies/master/inference_rules.adoc",
+   "note": "B03 备注的依据：90 天指审计完成期，不是发布后挑战期"
+  },
+  {
+   "id": "Q12",
+   "quote": "Results that cannot be replicated are not valid results.",
+   "source": "https://raw.githubusercontent.com/mlcommons/inference_policies/master/inference_rules.adoc",
+   "note": "可复跑是有效性前提，B01 的底层理由"
+  },
+  {
+   "id": "Q13",
+   "quote": "All submissions must be confirmed in this manner or they will be disregarded.",
+   "source": "https://raw.githubusercontent.com/mlcommons/policies/master/submission_rules.adoc",
+   "note": "\"提交回执\"这一做法的直接依据"
+  },
+  {
+   "id": "Q14",
+   "quote": "All task files (including `README.md` and `task.json`) contain a \"canary\" string, which should not be edited. This is to prevent benchmark tasks from leaking into web-scraped training data.",
+   "source": "https://raw.githubusercontent.com/google/BIG-bench/main/README.md",
+   "note": "B09 canary 的依据；\"反查是否进语料\"仍是我方操作化说法"
   }
  ]
 }
