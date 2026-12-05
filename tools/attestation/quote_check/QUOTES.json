@@ -1,0 +1,50 @@
+{
+ "note": "本包内每条'逐字'引文的出处对照表。verify_quotes.py 会逐条去源里找原句。任何人都可以改这个文件、加自己的条目再跑一遍。",
+ "quotes": [
+  {
+   "id": "Q01",
+   "quote": "国内首个面向算力、模型算法、智能系统与产品、行业应用、安全治理等人工智能全产业链的评测基准——“求索”4.0版 今天（10月13日）正式发布。",
+   "source": "http://news.cnr.cn/native/gd/20261013/t20261013_527840886.shtml"
+  },
+  {
+   "id": "Q02",
+   "quote": "“求索”人工智能国家标准评测基准体系3.0正式发布",
+   "source": "http://finance.people.com.cn/n1/2026/0107/c1004-40640873.html"
+  },
+  {
+   "id": "Q03",
+   "quote": "此次会议接收了“求索”LMBench大模型测试基准相关研究论文。",
+   "source": "https://jxaiqtc.jxufe.edu.cn/news-show-202.html"
+  },
+  {
+   "id": "Q04",
+   "quote": "17 out of 24 benchmarks do not provide easy-to-run scripts to replicate the results reported in the initial paper, and 4 out of 24 only provide scripts to replicate part of the results.",
+   "source": "https://papers.nips.cc/paper_files/paper/2024/file/26889e8359e7ef8a7f5d77457364ca55-Paper-Datasets_and_Benchmarks_Track.pdf"
+  },
+  {
+   "id": "Q05",
+   "quote": "DeepSWE: 4 of 113 golds failed their own verifiers. SWE-bench Pro: 3 of 731. Terminal-Bench 2.1: 6 of 89.",
+   "source": "https://www.june.kim/assets/how-to-audit-a-benchmark.pdf"
+  },
+  {
+   "id": "Q06",
+   "quote": "14 developers submitted transparency reports that they have validated and approved for public release.",
+   "source": "https://crfm.stanford.edu/fmti/May-2024/"
+  },
+  {
+   "id": "Q07",
+   "quote": "In each round, up to two submissions will be audited: one at random from all submissions, and either zero or one selected by the review committee.",
+   "source": "https://raw.githubusercontent.com/mlcommons/inference_policies/master/inference_rules.adoc"
+  },
+  {
+   "id": "Q08",
+   "quote": "AISBench训练基准的参考实现，来自各企业贡献者与个人贡献者贡献。",
+   "source": "https://gitee.com/organizations/aisbench/projects"
+  },
+  {
+   "id": "Q09",
+   "quote": "AISBench推理基准的参考实现，来自各企业贡献者与个人贡献者贡献。",
+   "source": "https://gitee.com/organizations/aisbench/projects"
+  }
+ ]
+}
