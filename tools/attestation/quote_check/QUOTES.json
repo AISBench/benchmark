@@ -75,6 +75,69 @@
    "quote": "All task files (including `README.md` and `task.json`) contain a \"canary\" string, which should not be edited. This is to prevent benchmark tasks from leaking into web-scraped training data.",
    "source": "https://raw.githubusercontent.com/google/BIG-bench/main/README.md",
    "note": "B09 canary 的依据；\"反查是否进语料\"仍是我方操作化说法"
+  },
+  {
+   "id": "Q15",
+   "quote": "The answer key passes its own test (the gold clause).",
+   "source": "https://www.june.kim/assets/how-to-audit-a-benchmark.pdf",
+   "method": "整句匹配（空白归一），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "B05 gold 自检"
+  },
+  {
+   "id": "Q16",
+   "quote": "Furthermore, we find that considering only the longest contaminated substring generally provides a better signal than considering a union of all contaminated substrings, as was common practice in previous studies, and that doing model and benchmark specific threshold analysis greatly increases the specificity of the results.",
+   "source": "https://arxiv.org/pdf/2411.03923",
+   "method": "整句匹配（空白归一），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "B08 最长污染子串"
+  },
+  {
+   "id": "Q17",
+   "quote": "smaller n is better and even one occurrence in the pre-training data matters: both using values of n larger than 8 and setting a minimal count higher than one for occurrence in the pre-training corpus leads to false negatives",
+   "source": "https://arxiv.org/pdf/2411.03923",
+   "method": "整句匹配（空白归一），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "B08 n 与 mincount"
+  },
+  {
+   "id": "Q18",
+   "quote": "LiveBench is scored automatically according to the objective ground truth without the use of an LLM judge",
+   "source": "https://arxiv.org/pdf/2406.19314v1",
+   "method": "整句匹配（空白归一），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "B13 不用 LLM 判官"
+  },
+  {
+   "id": "Q19",
+   "quote": "New Crosswalk with ISO/IEC 42001: 2023 Shows International Alignment",
+   "source": "https://aiverifyfoundation.sg/resources/",
+   "method": "整句匹配（空白归一），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "B14 crosswalk"
+  },
+  {
+   "id": "Q20",
+   "quote": "MLCommons also generated reserve prompts that can be rotated through the official dataset and monitored for evidence of overfitting.",
+   "source": "https://arxiv.org/pdf/2503.05731v2",
+   "method": "整句匹配（空白归一），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "B12 轮换"
+  },
+  {
+   "id": "Q21",
+   "quote": "The submitter may confirm results as final and receive an email receipt.",
+   "source": "https://raw.githubusercontent.com/mlcommons/policies/master/submission_rules.adoc",
+   "method": "整句匹配（空白归一），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "B01 回执"
   }
  ]
 }
