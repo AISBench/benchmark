@@ -12,7 +12,7 @@
 
 `CLAIMS.json` 把每一条拆成四件：**主张 / 源 / 源里的字面句 / 它在材料里以什么措辞出现**。工具据此做两项检查。
 
-## 三分钟复跑
+## 复跑（网络好约 2–3 分钟；某站点被墙时会更久，但不会闷着）
 
 ```bash
 python verify_claims.py --pack ../..
@@ -28,6 +28,11 @@ CLAIMS: SOURCED=13 UNVERIFIED=1 NOTFOUND=0 UNREACHABLE=0 SKIP=0 PACKMISS=0 total
 ```
 
 不加 `--pack` 就只核源（`PACKHIT/PACKMISS` 列不显示）。退出码：**0 = 没有 NOTFOUND 也没有 PACKMISS**；**1 = 有**。
+
+**逐条实时打印**：每核完一条就打一行，不等全部跑完。若你在的网络取不到某个站点（例如 `raw.githubusercontent.com` 在某些网络下会被黑），会在**约 60 秒内**看到该条 `UNREACHABLE` 并继续下一条，而不是对着空白终端猜它是不是挂了。
+
+- 单条默认超时 **30 秒**、最多重试 1 次（最坏约 60 秒/条）；慢网可 `--timeout 60` 放宽，快网可 `--timeout 10` 收紧。
+- `UNREACHABLE` 的条数会随网络变，**这不是失败的条数**——它只说明"这次没核成"。同一份台账在不同网络上跑出 `SOURCED=13` 或 `SOURCED=8 + UNREACHABLE=5` 都正常，两者的 NOTFOUND 都应为 0。
 
 ## 两个方向，别只看一头
 
