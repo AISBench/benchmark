@@ -12,7 +12,7 @@
 
 `CLAIMS.json` 把每一条拆成四件：**主张 / 源 / 源里的字面句 / 它在材料里以什么措辞出现**。工具据此做两项检查。
 
-## 复跑（网络好约 2–3 分钟；某站点被墙时会更久，但不会闷着）
+## 复跑（两台机器实测：2–3 分钟 / 约 7 分钟，都全命中）
 
 ```bash
 python verify_claims.py --pack ../..
@@ -33,6 +33,15 @@ CLAIMS: SOURCED=13 UNVERIFIED=1 NOTFOUND=0 UNREACHABLE=0 SKIP=0 PACKMISS=0 total
 
 - 单条默认超时 **30 秒**、最多重试 1 次（最坏约 60 秒/条）；慢网可 `--timeout 60` 放宽，快网可 `--timeout 10` 收紧。
 - `UNREACHABLE` 的条数会随网络变，**这不是失败的条数**——它只说明"这次没核成"。同一份台账在不同网络上跑出 `SOURCED=13` 或 `SOURCED=8 + UNREACHABLE=5` 都正常，两者的 NOTFOUND 都应为 0。
+
+## 实测时长（同一份台账，两台机器）
+
+| 机器 | 结果 | 耗时 |
+|---|---|---|
+| Windows 本机 | `SOURCED=13 UNVERIFIED=1 UNREACHABLE=0` | 约 2–3 分钟 |
+| Linux 云主机（Python 3.12，另一台机器） | `SOURCED=13 UNVERIFIED=1 UNREACHABLE=0` | **406 秒** |
+
+差别全在两条 arXiv 论文 PDF（2.3 MB 与 0.9 MB）：结论一样，网速不一样。所以"2–3 分钟"只在快网成立，慢网按 7 分钟估。两次都是同一操作者跑，**不算外人实测**，只说明它不是只能在我这一台机器上跑。
 
 ## 两个方向，别只看一头
 
