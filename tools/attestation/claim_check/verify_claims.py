@@ -61,7 +61,9 @@ def contains(text, snippet):
     return False
 
 
-def fetch(url, ua, timeout=60, retries=2, backoff=5.0):
+def fetch(url, ua, timeout=15, retries=1, backoff=3.0):
+    """单条默认 15 秒、最多重试 1 次：被墙的站点会在 30 秒左右判 UNREACHABLE，
+    而不是让人对着空白终端等十几分钟。慢网可用 --timeout 放宽。"""
     last = None
     for i in range(retries + 1):
         try:
@@ -103,7 +105,7 @@ def pack_text(root):
     return '\n'.join(parts)
 
 
-def check_claim(c, ua, blob=None):
+def check_claim(c, ua, blob=None, timeout=30.0):
     row = {'id': c['id'], 'status': c['status'], 'source': c.get('source', '')}
     # 1) 材料里的措辞还在不在
     if blob is not None:
@@ -120,7 +122,7 @@ def check_claim(c, ua, blob=None):
         row['note'] = 'status=verified 但没写 evidence（等于自称核过）'
         return row
     try:
-        st, ct, body = fetch(row['source'], ua)
+        st, ct, body = fetch(row['source'], ua, timeout=timeout)
     except Exception as e:
         row['result'] = 'UNREACHABLE'
         row['note'] = f'{type(e).__name__}: {getattr(e, "reason", e)}'[:50]
@@ -144,16 +146,19 @@ def main():
     ap.add_argument('--json', metavar='OUT')
     ap.add_argument('--only')
     ap.add_argument('--ua', default='browser', choices=['browser', 'bot'])
+    ap.add_argument('--timeout', type=float, default=30.0, help='单条请求超时秒数（默认 15；慢网可放大）')
     a = ap.parse_args()
 
     data = json.loads((HERE / 'CLAIMS.json').read_text(encoding='utf-8'))
     items = [c for c in data['claims'] if not a.only or c['id'] == a.only]
     blob = pack_text(a.pack) if a.pack else None
-    rows = [check_claim(c, a.ua, blob) for c in items]
-
-    for r in rows:
-        pk = r.get('pack', '')
-        print(f'{r["id"]:4s} {r["result"]:11s} {pk:8s} {r["note"][:52]}')
+    print(f'# 核对 {len(items)} 条；单条超时 {a.timeout:g}s、重试 1 次；逐条实时打印，'
+          f'取不到的站点会显示 UNREACHABLE（不等于主张有错）', flush=True)
+    rows = []
+    for c in items:
+        r = check_claim(c, a.ua, blob, timeout=a.timeout)
+        rows.append(r)
+        print(f'{r["id"]:4s} {r["result"]:11s} {r.get("pack", ""):8s} {r["note"][:52]}', flush=True)
     cnt = lambda k: sum(1 for r in rows if r['result'] == k)
     pm = sum(1 for r in rows if r.get('pack') == 'PACKMISS')
     print(f'\nCLAIMS: SOURCED={cnt("SOURCED")} UNVERIFIED={cnt("UNVERIFIED")} NOTFOUND={cnt("NOTFOUND")} '

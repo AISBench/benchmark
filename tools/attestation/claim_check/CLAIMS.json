@@ -89,6 +89,30 @@
    "source": "https://papers.nips.cc/paper_files/paper/2024/file/26889e8359e7ef8a7f5d77457364ca55-Paper-Datasets_and_Benchmarks_Track.pdf",
    "evidence": "Yet, 14 out of 24 benchmarks did not perform multiple evaluations",
    "status": "verified"
+  },
+  {
+   "id": "N12",
+   "claim": "FMTI 2023 用 100 指标评 10 家，均分 37、最高 54",
+   "pack_pattern": "均分 37、最高 54",
+   "source": "https://crfm.stanford.edu/fmti/October-2023/",
+   "evidence": "The top-scoring model scores only 54 out of 100.",
+   "status": "verified"
+  },
+  {
+   "id": "N13",
+   "claim": "AILuminate 每语言 24,000 条（12k 公开 + 12k 私有）",
+   "pack_pattern": "每语言 24,?000|24,000 条人工 prompt",
+   "source": "https://arxiv.org/pdf/2503.05731v2",
+   "evidence": "The two datasets (practice and official) each include 12,000 prompts for a total of 24,000.",
+   "status": "verified"
+  },
+  {
+   "id": "N14",
+   "claim": "LiveBench 首版 49 个模型，最高 61.2%",
+   "pack_pattern": "49 个模型",
+   "source": "https://arxiv.org/pdf/2406.19314v1",
+   "evidence": "We compare all 49 models on LiveBench",
+   "status": "verified"
   }
  ]
 }

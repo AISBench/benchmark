@@ -12,7 +12,7 @@
 
 `CLAIMS.json` 把每一条拆成四件：**主张 / 源 / 源里的字面句 / 它在材料里以什么措辞出现**。工具据此做两项检查。
 
-## 三分钟复跑
+## 复跑（两台机器实测：2–3 分钟 / 约 7 分钟，都全命中）
 
 ```bash
 python verify_claims.py --pack ../..
@@ -24,10 +24,24 @@ python verify_claims.py --pack ../..
 N01  SOURCED     PACKHIT  HTTP 200 / 79883 B
 N08  UNVERIFIED  PACKHIT  primary 页面取不到 $50 字样…
 ...
-CLAIMS: SOURCED=10 UNVERIFIED=1 NOTFOUND=0 UNREACHABLE=0 SKIP=0 PACKMISS=0 total=11
+CLAIMS: SOURCED=13 UNVERIFIED=1 NOTFOUND=0 UNREACHABLE=0 SKIP=0 PACKMISS=0 total=14
 ```
 
 不加 `--pack` 就只核源（`PACKHIT/PACKMISS` 列不显示）。退出码：**0 = 没有 NOTFOUND 也没有 PACKMISS**；**1 = 有**。
+
+**逐条实时打印**：每核完一条就打一行，不等全部跑完。若你在的网络取不到某个站点（例如 `raw.githubusercontent.com` 在某些网络下会被黑），会在**约 60 秒内**看到该条 `UNREACHABLE` 并继续下一条，而不是对着空白终端猜它是不是挂了。
+
+- 单条默认超时 **30 秒**、最多重试 1 次（最坏约 60 秒/条）；慢网可 `--timeout 60` 放宽，快网可 `--timeout 10` 收紧。
+- `UNREACHABLE` 的条数会随网络变，**这不是失败的条数**——它只说明"这次没核成"。同一份台账在不同网络上跑出 `SOURCED=13` 或 `SOURCED=8 + UNREACHABLE=5` 都正常，两者的 NOTFOUND 都应为 0。
+
+## 实测时长（同一份台账，两台机器）
+
+| 机器 | 结果 | 耗时 |
+|---|---|---|
+| Windows 本机 | `SOURCED=13 UNVERIFIED=1 UNREACHABLE=0` | 约 2–3 分钟 |
+| Linux 云主机（Python 3.12，另一台机器） | `SOURCED=13 UNVERIFIED=1 UNREACHABLE=0` | **406 秒** |
+
+差别全在两条 arXiv 论文 PDF（2.3 MB 与 0.9 MB）：结论一样，网速不一样。所以"2–3 分钟"只在快网成立，慢网按 7 分钟估。两次都是同一操作者跑，**不算外人实测**，只说明它不是只能在我这一台机器上跑。
 
 ## 两个方向，别只看一头
 
@@ -52,7 +66,7 @@ CLAIMS: SOURCED=10 UNVERIFIED=1 NOTFOUND=0 UNREACHABLE=0 SKIP=0 PACKMISS=0 total
 
 ## 为什么允许 UNVERIFIED
 
-台账里有一条是明着核不到的：ARC-AGI-2 的"总预算 50 美元（约 $0.42/题）"。primary 页（`arcprize.org/policy`）只写了 Verified 通道 `$10,000` 运行时上限，`$50` 只见于二手 AI Wiki。
+`CLAIMS.json` 现带 **14 条**自带样例（本包自己在用的那 14 条），可在其上增删。台账里有一条是明着核不到的：ARC-AGI-2 的"总预算 50 美元（约 $0.42/题）"。primary 页（`arcprize.org/policy`）只写了 Verified 通道 `$10,000` 运行时上限，`$50` 只见于二手 AI Wiki。
 
 处理办法不是删掉它、也不是硬说是真的，而是**标成 UNVERIFIED 并写清为什么**，材料正文也注明"不作实证"。一份台账如果只有两种状态（真、删），它会诱导作者把核不到的东西写成真的；允许第三种状态，才可能诚实。
 
@@ -61,7 +75,7 @@ CLAIMS: SOURCED=10 UNVERIFIED=1 NOTFOUND=0 UNREACHABLE=0 SKIP=0 PACKMISS=0 total
 往 `CLAIMS.json` 的 `claims` 数组加一条：
 
 ```json
-{"id": "N12", "claim": "一句话说清这条主张", "pack_pattern": "在材料里出现的短正则",
+{"id": "N99", "claim": "一句话说清这条主张", "pack_pattern": "在材料里出现的短正则",
  "source": "https://出处", "evidence": "源文本里能逐字命中的句子", "status": "verified"}
 ```
 
@@ -73,3 +87,5 @@ CLAIMS: SOURCED=10 UNVERIFIED=1 NOTFOUND=0 UNREACHABLE=0 SKIP=0 PACKMISS=0 total
 - 一条主张可能对应源里多处；命中一处即 SOURCED，**不保证命中的那处就是当初读的那处**。
 - 数字的**解读**不核：命中"90 天内完成审计"不等于"这就是 90 天挑战窗口"（本包就在这上面错过一次）。
 - 中文比对去标点与全部空白；英文不分大小写差异以外的词形。
+- 出处若是 PDF（如 AILuminate、LiveBench 的 arXiv 论文），要装 `pypdf`；没装则该条记 `SKIP`（未核），不记通过。
+- 出处站点偶发连接重置时，工具重试三次；仍取不到就记 `UNREACHABLE`——**"这次取不到"不等于"源里没有"**，两者在输出里分开写。
