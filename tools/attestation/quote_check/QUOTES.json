@@ -138,6 +138,42 @@
    "date": "2026-12-06",
    "status": "verified",
    "note": "B01 回执"
+  },
+  {
+   "id": "Q22",
+   "quote": "整合集纳了超过70个评测数据集，合计提供了超过40万个模型评测问题",
+   "source": "https://www.shlab.org.cn/news/5443498",
+   "method": "整句匹配（空白归一），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "OpenCompass 规模"
+  },
+  {
+   "id": "Q23",
+   "quote": "To date, OpenCompass supports the evaluation of over 100 datasets",
+   "source": "https://arxiv.org/html/2605.19276",
+   "method": "整句匹配（空白归一、去标签），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "OpenCompass 扩到 100+"
+  },
+  {
+   "id": "Q24",
+   "quote": "we release all raw model prompts and completions publicly for further analysis, as well as a general modular toolkit",
+   "source": "https://arxiv.org/abs/2211.09110",
+   "method": "整句匹配（空白归一），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "HELM 早已公开原始 prompt 与补全"
+  },
+  {
+   "id": "Q25",
+   "quote": "GPT-4 is a reliable judge to automatically evaluate human preferences",
+   "source": "https://arxiv.org/html/2307.15020v1",
+   "method": "整句匹配（空白归一、去标签），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "SuperCLUE 用 GPT-4 当评审，与 LiveBench 免 judge 构成对照"
   }
  ]
 }
