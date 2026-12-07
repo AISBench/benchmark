@@ -5,6 +5,8 @@ from abc import ABC, abstractmethod
 import random
 import string
 
+from api._streaming import StreamChunk, encode_sse
+
 # 生成指定长度的随机字母数字字符串
 def random_string(length=8):
     chars = string.ascii_letters + string.digits  # 包含大小写字母和数字
@@ -47,6 +49,13 @@ class BaseAPI(ABC):
     def stream_request_body(self, output_list):
         pass
 
+    def _request_output(self, req_data, *, nested=False):
+        """Read the protocol's parameter location without merging other fields."""
+        parameters = req_data.get("parameters", {}) if nested else req_data
+        length_key = "max_new_tokens" if nested else "max_tokens"
+        max_tokens = parameters.get(length_key, 1)
+        return self.gen_output_list(max_tokens, parameters.get("ignore_eos", False))
+
     def gen_output_list(self, max_tokens, ignore_eos=False):
         if ignore_eos:
             min_tokens = max_tokens
@@ -66,6 +75,28 @@ class BaseAPI(ABC):
             return [random_string(token_len) for token_len in token_length_list], output_length
         else:
             return ['A ' * token_len for token_len in token_length_list], output_length
+
+    def _stream_chunks(self, output_list, sleeper, count_characters=False):
+        generated_characters = 0
+        for index, tokens in enumerate(output_list):
+            # Triton accounts for characters before waiting, including chunk one.
+            if count_characters:
+                generated_characters += len(tokens)
+            if index == 0:
+                sleeper(self.ttft)
+            else:
+                sleeper(self.tpot * len(tokens))
+            yield StreamChunk(index, tokens, output_list, generated_characters)
+
+    def _stream_events(self, output_list, make_response, sleeper,
+                       done=False, count_characters=False):
+        chunks = self._stream_chunks(output_list, sleeper, count_characters)
+        for chunk in chunks:
+            response = make_response(chunk)
+            yield encode_sse(response)
+        if done:
+            # Unlike ordinary SSE records, this marker has no trailing newline.
+            yield "data: [DONE]"
 
 
 
