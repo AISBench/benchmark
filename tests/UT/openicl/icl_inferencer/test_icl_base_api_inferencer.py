@@ -73,7 +73,7 @@ class TestBaseApiInferencer(unittest.TestCase):
         inf = ConcreteApiInferencer(model_cfg={}, batch_size=100, save_every=2)
         self.assertEqual(inf.save_every, 10)
 
-    @mock.patch("ais_bench.benchmark.openicl.icl_inferencer.icl_base_api_inferencer.AsyncPrefillLimiter")
+    @mock.patch("ais_bench.benchmark.models.api_models.base_api.AsyncPrefillLimiter")
     @mock.patch("ais_bench.benchmark.openicl.icl_inferencer.icl_base_inferencer.build_model_from_cfg")
     @mock.patch("ais_bench.benchmark.openicl.icl_inferencer.icl_base_inferencer.model_abbr_from_cfg", return_value="mabbr")
     def test_prefill_limiter_injection_and_close(self, m_abbr, m_build, m_limiter):

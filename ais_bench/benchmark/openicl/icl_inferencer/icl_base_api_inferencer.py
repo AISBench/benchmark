@@ -20,7 +20,6 @@ import janus
 from tqdm import tqdm
 
 from ais_bench.benchmark.models.output import Output
-from ais_bench.benchmark.models.api_models.base_api import AsyncPrefillLimiter
 from ais_bench.benchmark.utils.core.valid_global_consts import get_request_time_out, get_max_chunk_size
 from ais_bench.benchmark.utils.config.message_constants import STATUS_REPORT_INTERVAL, MESSAGE_INFO, WAIT_FLAG, SYNC_MAIN_PROCESS_INTERVAL
 from ais_bench.benchmark.openicl.icl_inferencer.icl_base_inferencer import BaseInferencer
@@ -106,6 +105,8 @@ class BaseApiInferencer(BaseInferencer):
                     ICLI_CODES.UNKNOWN_ERROR,
                     f"Model {type(self.model).__name__} does not support prefill_concurrency",
                 )
+            from ais_bench.benchmark.models.api_models.base_api import AsyncPrefillLimiter
+
             self.async_prefill_limiter = AsyncPrefillLimiter(self.prefill_limiter)
             self.model.set_prefill_limiter(self.async_prefill_limiter)
 

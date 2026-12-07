@@ -402,7 +402,7 @@ class TestPrefillConcurrency(unittest.TestCase):
                 return {"prompt": input_data, "max_tokens": max_out_len}
 
             async def parse_stream_response(self, data, output):
-                output.text += data.get("chunk", "")
+                output.content += data.get("chunk", "")
 
         self.model_class = ConcreteAPIModel
 
@@ -598,7 +598,7 @@ class TestPrefillConcurrency(unittest.TestCase):
                 next_lease.release()
                 decode_continue.set()
                 await asyncio.wait_for(request_task, timeout=0.5)
-                self.assertEqual(output.text, "first")
+                self.assertEqual(output.content, "first")
                 self._assert_permit_available(shared_limiter)
             finally:
                 decode_continue.set()
@@ -627,7 +627,7 @@ class TestPrefillConcurrency(unittest.TestCase):
             try:
                 await model.generate("test", 100, output, session=model.session)
                 self.assertTrue(output.success)
-                self.assertEqual(output.text, "success")
+                self.assertEqual(output.content, "success")
                 self.assertEqual(model.session.post.call_count, 2)
                 self.assertEqual(len(output.extra_perf_data["prefill_wait_time"]), 2)
                 self._assert_permit_available(shared_limiter)
