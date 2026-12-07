@@ -402,6 +402,10 @@ def vqa_evaluation_case_sensitive(predict, answers):
     if isinstance(answers, list):
         for j in range(len(answers)):
             answer = _normalize_answer_value(answers[j]).strip().replace("\n", " ")
+            # Skip empty answers (None/NaN/undecodable): "" in predict is always
+            # True, which would silently score 1 for a missing answer.
+            if not answer:
+                continue
             predict = predict.strip().replace("\n"," ")
             if len(answer.split()) < 5:
                 if answer in predict:
@@ -417,6 +421,8 @@ def vqa_evaluation_case_sensitive(predict, answers):
 
     else:
         answers = answers.strip().replace("\n"," ")
+        if not answers:
+            return 0
         predict = predict.strip().replace("\n"," ")
         if len(answers.split()) < 5:
             if answers in predict:
@@ -475,6 +481,10 @@ def cn_vqa_evaluation(predict, answers):
     if isinstance(answers, list):
         for j in range(len(answers)):
             answer = _normalize_answer_value(answers[j]).lower().strip().replace("\n", " ").replace(" ", "")
+            # Skip empty answers (None/NaN/undecodable): "" in predict is always
+            # True, which would silently score 1 for a missing answer.
+            if not answer:
+                continue
             if isinstance(predict, (int, float)):
                 predict = str(predict)
             predict = predict.lower().strip().replace("\n"," ").replace(" ", "")
@@ -492,6 +502,8 @@ def cn_vqa_evaluation(predict, answers):
 
     else:
         answers = answers.lower().strip().replace("\n"," ").replace(" ", "")
+        if not answers:
+            return 0
         predict = predict.lower().strip().replace("\n"," ").replace(" ", "")
         if len(answer.split(",")) < 4:
             if answers in predict:
@@ -720,6 +732,10 @@ def vqa_evaluation(predict, answers):
     if isinstance(answers, list):
         for j in range(len(answers)):
             answer = _normalize_answer_value(answers[j]).lower().strip().replace("\n", " ")
+            # Skip empty answers (None/NaN/undecodable): "" in predict is always
+            # True, which would silently score 1 for a missing answer.
+            if not answer:
+                continue
             if isinstance(predict, (int, float)):
                 predict = str(predict)
             predict = predict.lower().strip().replace("\n"," ")
@@ -737,6 +753,8 @@ def vqa_evaluation(predict, answers):
 
     else:
         answers = answers.lower().strip().replace("\n"," ")
+        if not answers:
+            return 0
         predict = predict.lower().strip().replace("\n"," ")
         if len(answers.split()) < 5:
             if answers in predict:
