@@ -34,7 +34,8 @@ class TestGetDataPath(unittest.TestCase):
         mock_abspath.return_value = "/pkg/utils/datasets.py"
         mock_dirname.return_value = "/pkg/utils"
         with patch.dict(os.environ, {"AIS_BENCH_DATASETS_CACHE": "/cache"}, clear=False):
-            self.assertEqual(get_data_path("rel/path", local_mode=True), "/cache/rel/path")
+            resolved = get_data_path("rel/path", local_mode=True)
+            self.assertEqual(os.path.normpath(resolved), os.path.normpath("/cache/rel/path"))
 
     @patch("os.path.exists", return_value=False)
     @patch("os.path.dirname")
@@ -55,7 +56,7 @@ class TestGetDataPath(unittest.TestCase):
         fake_home = os.path.abspath("/tmp/fake_home")
         with patch.dict(os.environ, {"HOME": fake_home, "USERPROFILE": fake_home}, clear=False):
             resolved = get_data_path("~/custom_data.jsonl", local_mode=True)
-            self.assertEqual(resolved, os.path.expanduser("~/custom_data.jsonl"))
+            self.assertEqual(os.path.normpath(resolved), os.path.join(fake_home, "custom_data.jsonl"))
 
 
 class TestGetSampleData(unittest.TestCase):

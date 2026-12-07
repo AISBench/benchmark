@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch, mock_open, MagicMock
 
 import numpy as np
@@ -229,7 +230,9 @@ class TestHelpers(unittest.TestCase):
                 os.makedirs('data', exist_ok=True)
                 csv_rel = os.path.join('data', 'custom_qa.csv')
                 with open(csv_rel, 'w', encoding='utf-8') as f:
-                    f.write('question,answer\n2+2=,4\n')
+                    f.write('question,answer\n2+2=,4\n2+3=,5\n')
+                with open(csv_rel + '.meta.json', 'w', encoding='utf-8') as f:
+                    json.dump({'sampling_mode': 'default', 'request_count': 1}, f)
 
                 meta_rel = './custom_meta.json'
                 with open(meta_rel, 'w', encoding='utf-8') as f:
@@ -252,6 +255,29 @@ class TestHelpers(unittest.TestCase):
                 self.assertEqual(qa_ds[0]['answer'], '4')
             finally:
                 os.chdir(orig_cwd)
+
+    def test_direct_custom_dataset_prefers_working_directory_and_keeps_builtin_cache(self):
+        original_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            launch_dir = root / 'launch'
+            cache_dir = root / 'cache'
+            builtin_path = Path('ais_bench/datasets/custom/qa.csv')
+            for parent in (launch_dir, cache_dir):
+                (parent / builtin_path.parent).mkdir(parents=True)
+                sample = 'launch' if parent == launch_dir else 'cache'
+                contents = f'question,answer\norigin,{sample}\n'
+                (parent / 'custom.csv').write_text(contents, encoding='utf-8')
+                (parent / builtin_path).write_text(contents, encoding='utf-8')
+
+            try:
+                os.chdir(launch_dir)
+                with patch.dict(os.environ, {'AIS_BENCH_DATASETS_CACHE': str(cache_dir)}):
+                    self.assertEqual(CustomDataset.load('custom.csv')[0]['answer'], 'launch')
+                    self.assertEqual(CustomDataset.load(str(builtin_path))[0]['answer'], 'cache')
+                    self.assertEqual(CustomDataset.load(f'./{builtin_path.as_posix()}')[0]['answer'], 'launch')
+            finally:
+                os.chdir(original_cwd)
 
     def test_parse_example_dataset_expanduser_and_absolute_paths(self):
         """测试自定义数据集支持 ~/ 路径展开与绝对路径保留"""

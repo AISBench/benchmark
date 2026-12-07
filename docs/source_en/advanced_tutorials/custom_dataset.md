@@ -77,6 +77,10 @@ Custom datasets can be directly invoked for evaluation via the command line.
 | `--custom-dataset-data-type` | Specifies the task type of the custom dataset. Currently supports `mcq` (multiple-choice) and `qa` (question-answering). If not configured, the system automatically identifies the type based on the dataset format; if configured, parses the dataset according to the specified type. | `--custom-dataset-data-type mcq` |
 | `--custom-dataset-infer-method` | Specifies the inference type for the custom dataset. Currently only supports `gen`. Defaults to `gen` if not configured. | `--custom-dataset-infer-method gen` |
 
+AISBench expands `~` and resolves relative paths passed through `--custom-dataset-path` and `--custom-dataset-meta-path` from the directory where you launch the command. With a config that directly declares `CustomDataset`, use `./` or `../` to explicitly resolve `path` from the same directory. Ordinary relative paths can fall back to the dataset cache when the local file is absent. Relative paths starting with `ais_bench/datasets/` use the cache directly. An explicit `meta_path` is resolved from the launch directory. Leave it empty to look for `<dataset_filename>.meta.json` beside the dataset.
+
+The saved configuration under `outputs/<run>/configs/` records the resolved absolute paths for local custom data so task processes can open the same files. When copying that saved configuration to a machine where the files are stored elsewhere, update `path` and any explicit `meta_path` before rerunning.
+
 
 Other parameters are the same as those for standard datasets. The system also supports accessing inference services via two APIs: `vllm` and `mindie`.
 

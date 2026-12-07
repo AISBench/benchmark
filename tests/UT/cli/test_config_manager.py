@@ -4,6 +4,7 @@ import unittest
 from unittest import mock
 import tempfile
 import shutil
+from pathlib import Path
 
 from ais_bench.benchmark.cli.config_manager import (
     CustomConfigChecker,
@@ -617,17 +618,62 @@ class TestConfigManager(unittest.TestCase):
 
     def test_load_datasets_config_no_datasets_no_custom(self):
         """测试未指定数据集且未指定自定义数据集路径时的错误处理"""
-        # 设置参数
         self.args.datasets = None
-        self.args.custom_dataset_path = None
-
-        # 创建ConfigManager实例并调用方法
         config_manager = ConfigManager(self.args)
 
-        # 验证异常
-        with self.assertRaises(CommandError) as cm:
-            config_manager._load_datasets_config()
-        self.assertEqual(cm.exception.error_code_str, TMAN_CODES.CMD_MISS_REQUIRED_ARG.full_code)
+        for path in (None, ''):
+            with self.subTest(path=path):
+                self.args.custom_dataset_path = path
+                with self.assertRaises(CommandError) as cm:
+                    config_manager._load_datasets_config()
+                self.assertEqual(cm.exception.error_code_str, TMAN_CODES.CMD_MISS_REQUIRED_ARG.full_code)
+
+    def test_direct_custom_dataset_paths_survive_config_dump_and_cwd_change(self):
+        from mmengine.config import Config
+        from ais_bench.benchmark.utils.config.build import build_dataset_from_cfg
+
+        original_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            launch_dir = root / 'launch'
+            launch_dir.mkdir()
+            worker_dir = root / 'worker'
+            worker_dir.mkdir()
+            (worker_dir / 'configs').mkdir()
+
+            data_file = launch_dir / 'direct.csv'
+            data_file.write_text('question,answer\n2+2=,4\n2+3=,5\n', encoding='utf-8')
+            meta_file = launch_dir / 'selection.json'
+            meta_file.write_text('{"request_count": 1}', encoding='utf-8')
+            config_file = root / 'input.py'
+            config_file.write_text(
+                "datasets = [dict(type='ais_bench.benchmark.datasets.custom.CustomDataset', "
+                "path='direct.csv', meta_path='selection.json', "
+                "reader_cfg=dict(input_columns=['question'], output_column='answer'))]\n",
+                encoding='utf-8',
+            )
+
+            try:
+                os.chdir(launch_dir)
+                self.args.mode = 'perf'
+                self.args.num_prompts = None
+                manager = ConfigManager(self.args)
+                manager.cfg = Config.fromfile(str(config_file), format_python_code=False)
+                manager.cfg.work_dir = str(worker_dir)
+                manager.cfg_time_str = 'test'
+                manager._fill_dataset_configs()
+                manager._dump_and_reload_config()
+
+                dataset_cfg = manager.cfg.datasets[0]
+                self.assertEqual(dataset_cfg.path, str(data_file))
+                self.assertEqual(dataset_cfg.meta_path, str(meta_file))
+
+                os.chdir(worker_dir)
+                loaded = build_dataset_from_cfg(dataset_cfg)
+                self.assertEqual(len(loaded.test), 1)
+                self.assertEqual(loaded.test[0]['answer'], '4')
+            finally:
+                os.chdir(original_cwd)
 
     @mock.patch('ais_bench.benchmark.cli.config_manager.match_cfg_file')
     @mock.patch('ais_bench.benchmark.cli.config_manager.Config.fromfile')

@@ -15,6 +15,7 @@ from ais_bench.benchmark.utils.logging.exceptions import CommandError, AISBenchC
 from ais_bench.benchmark.cli.utils import (
     fill_model_path_if_datasets_need,
     fill_test_range_use_num_prompts,
+    get_config_type,
     recur_convert_config_type,
 )
 from ais_bench.benchmark.utils.response_anomaly import ResponseAnomalyCoordinator
@@ -658,6 +659,13 @@ class ConfigManager:
 
     def _fill_dataset_configs(self):
         for dataset_cfg in self.cfg["datasets"]:
+            if dataset_cfg.get("path") and get_config_type(dataset_cfg.get("type")) in (
+                "CustomDataset",
+                "ais_bench.benchmark.datasets.CustomDataset",
+                "ais_bench.benchmark.datasets.custom.CustomDataset",
+            ):
+                from ais_bench.benchmark.datasets.custom import normalize_custom_dataset_paths
+                normalize_custom_dataset_paths(dataset_cfg, allow_cache=True)
             if dataset_cfg.get("infer_cfg", None) is None:
                 continue
             fill_test_range_use_num_prompts(
@@ -993,28 +1001,18 @@ class ConfigManager:
                     if not dataset_cfg_exist:
                         raise AISBenchConfigError(TMAN_CODES.CFG_CONTENT_MISS_REQUIRED_PARAM, f"Config file {dataset[1]} does not contain a param end with {dataset_key_suffix}!")
         else:
+            if not self.args.custom_dataset_path:
+                raise CommandError(TMAN_CODES.CMD_MISS_REQUIRED_ARG, 'You must specify a custom dataset path, or specify --datasets.')
             # lazily import custom dataset support to avoid pulling the
             # huggingface `datasets` dependency in isolated environments
             from ais_bench.benchmark.datasets.custom import make_custom_dataset_config
-            if self.args.custom_dataset_path is None:
-                raise CommandError(TMAN_CODES.CMD_MISS_REQUIRED_ARG, 'You must specify a custom dataset path, or specify --datasets.')
-            # 将用户传入的相对路径或 ~ 路径相对于当前工作目录解析为绝对路径，避免后续加载时误拼 benchmark 目录
-            custom_dataset_path = (
-                osp.abspath(osp.expanduser(self.args.custom_dataset_path))
-                if self.args.custom_dataset_path
-                else self.args.custom_dataset_path
-            )
-            dataset = {'path': custom_dataset_path}
+            dataset = {'path': self.args.custom_dataset_path}
             if self.args.custom_dataset_infer_method is not None:
                 dataset['infer_method'] = self.args.custom_dataset_infer_method
             if self.args.custom_dataset_data_type is not None:
                 dataset['data_type'] = self.args.custom_dataset_data_type
             if self.args.custom_dataset_meta_path is not None:
-                dataset['meta_path'] = (
-                    osp.abspath(osp.expanduser(self.args.custom_dataset_meta_path))
-                    if self.args.custom_dataset_meta_path
-                    else self.args.custom_dataset_meta_path
-                )
+                dataset['meta_path'] = self.args.custom_dataset_meta_path
             dataset = make_custom_dataset_config(dataset)
             datasets.append(dataset)
         return datasets

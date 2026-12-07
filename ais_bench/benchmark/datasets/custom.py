@@ -20,6 +20,31 @@ from ais_bench.benchmark.utils.logging.logger import AISLogger
 from .base import BaseDataset
 
 
+def resolve_custom_dataset_path(path, *, file_name=None, allow_cache=False):
+    """Resolve local files and preserve eligible cache-relative paths."""
+    if not path:
+        return path
+    path = os.path.expanduser(path)
+    absolute_path = os.path.abspath(path)
+    explicit_local_path = path.startswith(('./', '../', '.\\', '..\\', '/'))
+    if allow_cache and not os.path.isabs(path) and not explicit_local_path:
+        # Shipped dataset configs use this namespace for cache-relative paths.
+        if os.path.normpath(path).split(os.sep, 2)[:2] == ['ais_bench', 'datasets']:
+            return path
+        data_file = os.path.join(absolute_path, file_name) if file_name is not None else absolute_path
+        if not os.path.isfile(data_file):
+            return path
+    return absolute_path
+
+
+def normalize_custom_dataset_paths(config, *, allow_cache=False):
+    config['path'] = resolve_custom_dataset_path(
+        config['path'], file_name=config.get('file_name'), allow_cache=allow_cache,
+    )
+    if config.get('meta_path'):
+        config['meta_path'] = resolve_custom_dataset_path(config['meta_path'])
+
+
 class OptionSimAccEvaluator(BaseEvaluator):
     """
     Circular-option similarity-accuracy evaluator.
@@ -100,6 +125,7 @@ class CustomDataset(BaseDataset):
 
     @staticmethod
     def load(path, file_name=None, meta_path='', local_mode=False):
+        path = resolve_custom_dataset_path(path, file_name=file_name, allow_cache=True)
         path = get_data_path(path, local_mode=True)
         if file_name is not None:
             path = os.path.join(path, file_name)
@@ -117,7 +143,7 @@ class CustomDataset(BaseDataset):
             max_out_len = d.pop("max_tokens", None)
             if max_out_len is not None:
                 d["max_out_len"] = max_out_len
-        meta_json_conf = get_meta_json(path, meta_path)
+        meta_json_conf = get_meta_json(path, resolve_custom_dataset_path(meta_path))
         if meta_json_conf:
             meta_json_conf = check_meta_json_dict(meta_json_conf)
             sample_mode = meta_json_conf.get('sampling_mode', 'default')
@@ -233,9 +259,9 @@ def make_qa_gen_config(meta, logger):
 
 def parse_example_dataset(config):
     # config -> .meta.jsonl -> parsed_results
-    raw_path = config['path']
-    # 将自定义数据集路径展开 ~ 并相对于当前工作目录转为绝对路径
-    path = os.path.abspath(os.path.expanduser(raw_path)) if raw_path else raw_path
+    config = copy.deepcopy(config)
+    normalize_custom_dataset_paths(config)
+    path = config['path']
 
     # load sample and get parsed_meta
     parsed_meta = {}
@@ -273,24 +299,8 @@ def parse_example_dataset(config):
     parsed_meta['data_type'] = 'mcq' if len(options) > 1 else 'qa'
     parsed_meta['infer_method'] = 'gen'
 
-    # get meta data path
-    meta_path = config.get('meta_path')
-    if meta_path:
-        meta_path = os.path.abspath(os.path.expanduser(meta_path))
-    parsed_meta['meta_path'] = meta_path
-
-    # get config meta
-    config_meta = copy.deepcopy(config)
-    config_meta['path'] = path
-    if 'meta_path' in config_meta:
-        config_meta['meta_path'] = meta_path
-
-    # merge meta
-    meta = {}
-    meta.update(parsed_meta)
-    meta.update(config_meta)
-
-    return meta
+    parsed_meta['meta_path'] = config.get('meta_path')
+    return {**parsed_meta, **config}
 
 
 def make_custom_dataset_config(config):
