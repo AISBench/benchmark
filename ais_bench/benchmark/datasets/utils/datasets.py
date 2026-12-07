@@ -34,7 +34,7 @@ def get_cache_dir(default_dir):
     return os.environ.get('AIS_BENCH_DATASETS_CACHE', default_dir)
 
 
-def get_data_path(dataset_path: str, local_mode: bool = True):
+def get_data_path(dataset_path: str, local_mode: bool = True, *, check_exists: bool = True):
     """return dataset id when getting data from ModelScope/HuggingFace repo, otherwise just
     return local path as is.
 
@@ -42,6 +42,7 @@ def get_data_path(dataset_path: str, local_mode: bool = True):
         dataset_path (str): data path
         local_mode (bool): whether to use local path or
             ModelScope/HuggignFace repo
+        check_exists (bool): require a cache-relative path to exist before returning it.
     """
     # update the path with CACHE_DIR
     default_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../") # site-package
@@ -56,7 +57,7 @@ def get_data_path(dataset_path: str, local_mode: bool = True):
     if local_mode:
         local_path = os.path.join(cache_dir, dataset_path)
 
-        if not os.path.exists(local_path):
+        if check_exists and not os.path.exists(local_path):
             readme_path = os.path.join(default_dir, "README.md")
             raise FileExistsError(f"Dataset path: {local_path} is not exist! " +
                                   "Please check section \"--datasets支持的数据集\" of " +

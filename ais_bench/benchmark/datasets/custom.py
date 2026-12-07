@@ -35,7 +35,7 @@ def _absolute_dataset_path(path):
     return absolute_path
 
 
-def resolve_custom_dataset_path(path, *, file_name=None, allow_cache=False):
+def resolve_custom_dataset_path(path, *, file_name=None, allow_cache=False, check_cache_exists=True):
     """Pick the local or cached file, preserving built-in cache-relative paths."""
     if not path:
         return path
@@ -51,14 +51,15 @@ def resolve_custom_dataset_path(path, *, file_name=None, allow_cache=False):
             return path
         data_file = os.path.join(absolute_path, file_name) if file_name is not None else absolute_path
         if not os.path.isfile(data_file):
-            return _absolute_dataset_path(get_data_path(path, local_mode=True))
+            return _absolute_dataset_path(get_data_path(path, local_mode=True, check_exists=check_cache_exists))
     return absolute_path
 
 
 def normalize_custom_dataset_paths(config, *, allow_cache=False):
-    config['path'] = resolve_custom_dataset_path(
-        config['path'], file_name=config.get('file_name'), allow_cache=allow_cache,
-    )
+    if config.get('path'):
+        config['path'] = resolve_custom_dataset_path(
+            config['path'], file_name=config.get('file_name'), allow_cache=allow_cache, check_cache_exists=False,
+        )
     if config.get('meta_path'):
         config['meta_path'] = resolve_custom_dataset_path(config['meta_path'])
 

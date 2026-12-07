@@ -46,6 +46,10 @@ class TestGetDataPath(unittest.TestCase):
         with patch.dict(os.environ, {"AIS_BENCH_DATASETS_CACHE": "/cache"}, clear=False):
             with self.assertRaises(FileExistsError):
                 get_data_path("rel/path", local_mode=True)
+            mock_exists.reset_mock()
+            resolved = get_data_path("rel/path", local_mode=True, check_exists=False)
+            mock_exists.assert_not_called()
+            self.assertEqual(os.path.normpath(resolved), os.path.normpath("/cache/rel/path"))
 
     def test_relative_path_non_local_mode_raises(self):
         with self.assertRaises(TypeError):
