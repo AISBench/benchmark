@@ -570,6 +570,51 @@ class TestConfigManager(unittest.TestCase):
         self.assertEqual(result[0]['data_type'], self.args.custom_dataset_data_type)
         self.assertEqual(result[0]['meta_path'], self.args.custom_dataset_meta_path)
 
+    def test_load_datasets_config_custom_dataset_relative_and_expanduser(self):
+        """回归测试 Issue #732：CLI 传入相对路径或 ~/ 路径时应基于当前工作目录解析并正常构建数据集"""
+        from ais_bench.benchmark.utils.config.build import build_dataset_from_cfg
+
+        orig_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as work_tmpdir, tempfile.TemporaryDirectory() as run_tmpdir:
+            try:
+                os.chdir(work_tmpdir)
+                expected_cwd = os.getcwd()
+                with open('custom_data.jsonl', 'w', encoding='utf-8') as f:
+                    f.write(json.dumps({'question': '1+1=', 'A': '1', 'B': '2', 'C': '3', 'answer': 'B'}) + '\n')
+                with open('custom_data.meta.json', 'w', encoding='utf-8') as f:
+                    json.dump({'sampling_mode': 'default', 'request_count': 1}, f)
+
+                self.args.datasets = None
+                self.args.custom_dataset_path = './custom_data.jsonl'
+                self.args.custom_dataset_infer_method = None
+                self.args.custom_dataset_data_type = None
+                self.args.custom_dataset_meta_path = './custom_data.meta.json'
+
+                config_manager = ConfigManager(self.args)
+                datasets = config_manager._load_datasets_config()
+
+                self.assertEqual(len(datasets), 1)
+                self.assertEqual(datasets[0]['path'], os.path.join(expected_cwd, 'custom_data.jsonl'))
+                self.assertEqual(datasets[0]['meta_path'], os.path.join(expected_cwd, 'custom_data.meta.json'))
+
+                # 验证构建出的自定义数据集配置不会再去 benchmark 目录查找相对路径文件
+                os.chdir(run_tmpdir)
+                built_ds = build_dataset_from_cfg(datasets[0])
+                self.assertEqual(len(built_ds.test), 1)
+                self.assertEqual(built_ds.test[0]['answer'], 'B')
+
+                # 验证 ~/ 路径展开以及空字符串 meta_path 分支保持兼容
+                with mock.patch.dict(
+                    os.environ, {'HOME': expected_cwd, 'USERPROFILE': expected_cwd}, clear=False
+                ):
+                    self.args.custom_dataset_path = '~/custom_data.jsonl'
+                    self.args.custom_dataset_meta_path = ''
+                    tilde_datasets = config_manager._load_datasets_config()
+                    self.assertEqual(tilde_datasets[0]['path'], os.path.join(expected_cwd, 'custom_data.jsonl'))
+                    self.assertEqual(tilde_datasets[0]['meta_path'], '')
+            finally:
+                os.chdir(orig_cwd)
+
     def test_load_datasets_config_no_datasets_no_custom(self):
         """测试未指定数据集且未指定自定义数据集路径时的错误处理"""
         # 设置参数
