@@ -24,7 +24,10 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 import ipdb
 from collections import deque
 import math
-from zss import simple_distance, Node
+try:
+    from lynxteds.zss import simple_distance, Node  # the same distances as zss, compiled
+except ImportError:
+    from zss import simple_distance, Node
 from itertools import product
 import zipfile
 import shutil
