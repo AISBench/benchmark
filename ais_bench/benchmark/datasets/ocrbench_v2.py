@@ -234,6 +234,14 @@ class TEDS(object):
         scores = dict(zip(samples, scores))
         return scores
 
+
+try:
+    # The same TEDS scores from a compiled kernel; the class above is used when lynxteds is not installed.
+    from lynxteds import TEDS  # noqa: F811
+except ImportError:
+    pass
+
+
 def split_OCRBenchV2(msgs):
     """Splits a mixed media message into separate text and image segments based on OCRBench_v2-style placeholders.
 
