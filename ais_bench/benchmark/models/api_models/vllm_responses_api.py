@@ -12,12 +12,17 @@ from ais_bench.benchmark.utils.prompt import PromptList
 PromptType = Union[PromptList, str]
 
 # Role mapping for converting internal role names to Responses API role names.
-# Responses API uses the same role vocabulary as Chat Completions.
+# The Responses API ``input`` schema accepts only ``user`` / ``assistant`` /
+# ``system`` / ``developer``. ``TOOL`` is deliberately not mapped: a Chat
+# Completions style ``role="tool"`` item is rejected by Responses-API-compliant
+# servers (400/422), so tool results would have to be sent as
+# ``{"type": "function_call_output", ...}`` items. Tool-calling inputs are not
+# supported by this backend yet and raise an explicit error (see
+# ``_build_input``).
 ROLE_MAP = {
     "HUMAN": "user",
     "BOT": "assistant",
     "SYSTEM": "system",
-    "TOOL": "tool",
 }
 
 # The only SSE event that carries generated text. TTFT / ITL are measured on it.
@@ -132,7 +137,17 @@ class VLLMResponsesAPI(BaseAPIModel):
             return [{"role": "user", "content": input}]
         messages = []
         for item in input:
-            role = ROLE_MAP.get(item.get("role", ""), item.get("role", ""))
+            role = item.get("role", "")
+            if role == "TOOL":
+                raise AISBenchValueError(
+                    MODEL_CODES.INVALID_ROLE_IN_PROMPT_TEMPLATE,
+                    "The Responses API (POST /v1/responses) does not accept "
+                    "role='tool' items in its ``input`` schema; tool results "
+                    "must be passed as {'type': 'function_call_output', "
+                    "'call_id': ..., 'output': ...} items instead. Tool-calling "
+                    "inputs are not supported by this backend yet.",
+                )
+            role = ROLE_MAP.get(role, role)
             msg = {"role": role, "content": item["prompt"]}
             for key, value in item.items():
                 if key not in ["role", "prompt"]:
@@ -154,9 +169,15 @@ class VLLMResponsesAPI(BaseAPIModel):
 
     async def _parse_usage(self, json_content: dict, output: Output):
         usage = json_content.get("usage")
-        if usage:
+        if isinstance(usage, dict) and usage:
             output.input_tokens = usage.get("input_tokens", 0)
             output.output_tokens = usage.get("output_tokens", 0)
+        else:
+            # ``usage`` is missing (or empty): report None so the perf
+            # summarizer falls back to tokenising the prediction instead of
+            # logging a 0-token throughput / TPOT (see ``default_perf``).
+            output.input_tokens = None
+            output.output_tokens = None
 
     async def _parse_output_text(self, json_content: dict, output: Output):
         """Extract generated text from a non-streaming ``output`` array.
@@ -164,11 +185,11 @@ class VLLMResponsesAPI(BaseAPIModel):
         Only ``output_text`` content parts of ``message`` items contribute, so
         reasoning items and function-call items are never mistaken for text.
         """
-        for item in json_content.get("output", []):
-            if item.get("type") != "message":
+        for item in json_content.get("output") or []:
+            if not isinstance(item, dict) or item.get("type") != "message":
                 continue
-            for part in item.get("content", []):
-                if part.get("type") == "output_text" and part.get("text"):
+            for part in item.get("content") or []:
+                if isinstance(part, dict) and part.get("type") == "output_text" and part.get("text"):
                     output.content += part["text"]
 
     async def parse_text_response(self, json_content, output):
@@ -181,12 +202,15 @@ class VLLMResponsesAPI(BaseAPIModel):
         """Parse one SSE ``data:`` payload of the Responses API.
 
         Returns True only for ``response.output_text.delta`` events carrying
-        text. ``stream_infer`` records a time point for those events (and for
-        the terminal one), so TTFT is measured on real text rather than on the
-        first SSE event, which is always ``response.created``.
+        text. ``stream_infer`` records a time point for those events, so TTFT is
+        measured on real text rather than on the first SSE event, which is
+        always ``response.created``; a terminal event without any text delta
+        gets a time point of its own so latency stays derivable.
         """
         event_type = json_content.get("type", "")
-        response = json_content.get("response", {})
+        response = json_content.get("response") or {}
+        if not isinstance(response, dict):
+            response = {}
         if event_type == EVENT_TEXT_DELTA:
             delta = json_content.get("delta", "")
             if delta:
@@ -237,15 +261,25 @@ class VLLMResponsesAPI(BaseAPIModel):
         Differences from ``BaseAPIModel.stream_infer`` (Chat Completions):
 
         1. Time points are recorded on ``response.output_text.delta`` events
-           and on the terminal event only, so TTFT reflects the first *text*
-           token rather than the first SSE event (always ``response.created``)
-           and latency ends when the response is actually finished.
+           and, only when no text delta arrives, on the terminal event, so TTFT
+           reflects the first *text* token rather than the first SSE event
+           (always ``response.created``) and latency ends at the last text delta
+           rather than including the text-less control tail up to the terminal
+           event.
         2. The stream ends on a terminal event (see ``TERMINAL_EVENTS``)
            instead of ``data: [DONE]``, and it must be received for the request
            to succeed; ``response.failed`` / ``error`` are failures.
         """
+        # Re-enter after a retry: the base class reuses the same ``output`` and
+        # only clears ``time_points``, so drop the state of a partial previous
+        # attempt to avoid text/error/token pollution across attempts.
+        output.content = ""
+        output.error_info = ""
+        output.input_tokens = 0
+        output.output_tokens = 0
         await output.record_time_point()
         terminal_event = None
+        recorded_text_point = False
         async with self.session.post(url=self.url, json=request_body, headers=self.headers) as response:
             if response.status != 200:
                 output.error_info = response.reason
@@ -271,9 +305,18 @@ class VLLMResponsesAPI(BaseAPIModel):
                 is_text = await self.parse_stream_response(data, output)
                 self._accumulate_response_anomaly_payload(data, output)
                 event_type = data.get("type")
-                if is_text or event_type in TERMINAL_EVENTS:
+                if is_text:
                     await output.record_time_point()
+                    recorded_text_point = True
                 if event_type in TERMINAL_EVENTS:
+                    if not recorded_text_point:
+                        # A terminal event without any text delta (e.g. an
+                        # empty completion) still needs a second time point so
+                        # latency stays derivable and ``time_points.size <= 1``
+                        # is avoided. When text points exist, adding the
+                        # terminal control frame here would otherwise pollute
+                        # the ITL samples with the text-less tail.
+                        await output.record_time_point()
                     terminal_event = event_type
                     break
         if terminal_event in (EVENT_COMPLETED, EVENT_INCOMPLETE):
@@ -293,6 +336,13 @@ class VLLMResponsesAPI(BaseAPIModel):
         succeeding. ``incomplete`` (e.g. ``max_output_tokens`` reached) is a
         normal end of the request.
         """
+        # Re-enter after a retry: the base class reuses the same ``output`` and
+        # only clears ``time_points``, so drop the state of a partial previous
+        # attempt to avoid text/error/token pollution across attempts.
+        output.content = ""
+        output.error_info = ""
+        output.input_tokens = 0
+        output.output_tokens = 0
         await output.record_time_point()
         async with self.session.post(url=self.url, json=request_body, headers=self.headers) as response:
             if response.status != 200:
@@ -312,11 +362,15 @@ class VLLMResponsesAPI(BaseAPIModel):
                     MODEL_CODES.PARSE_TEXT_RSP_INVALID_FORMAT,
                     "Unexpected response format. Please check ***_details.jsonl for more information.",
                 )
-            await self.parse_text_response(data, output)
-            self._record_response_anomaly_payload(data, output)
             status = data.get("status")
+            # Handle the failure payload first so that malformed output (e.g.
+            # ``"output": null``) on a failed response can never mask the real
+            # server error with a spurious TypeError.
             if data.get("error") or status == "failed":
                 output.success = False
                 output.error_info = self._describe_error(f"returned status '{status}'", data)
-            else:
-                output.success = True
+                self._record_response_anomaly_payload(data, output)
+                return
+            await self.parse_text_response(data, output)
+            self._record_response_anomaly_payload(data, output)
+            output.success = True

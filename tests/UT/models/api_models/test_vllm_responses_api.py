@@ -203,6 +203,12 @@ class TestVLLMResponsesAPIRequestBody(unittest.IsolatedAsyncioTestCase):
         body = await make_model().get_request_body([{"role": "developer", "prompt": "x"}], 20, RequestOutput())
         self.assertEqual(body["input"][0]["role"], "developer")
 
+    async def test_tool_role_raises_value_error(self):
+        """Chat-Completions ``role="tool"`` is invalid in Responses API ``input``."""
+        prompt = [{"role": "HUMAN", "prompt": "hi"}, {"role": "TOOL", "prompt": "42"}]
+        with self.assertRaises(AISBenchValueError):
+            await make_model().get_request_body(prompt, 20, RequestOutput())
+
     async def test_generation_kwargs_merged(self):
         model = make_model(generation_kwargs={"temperature": 0.3, "top_p": 0.9})
         body = await model.get_request_body("hi", 20, RequestOutput())
@@ -253,9 +259,9 @@ class TestVLLMResponsesAPITextResponse(unittest.IsolatedAsyncioTestCase):
         extra_output = [{"type": "message", "content": [{"type": "output_text", "text": "b"}]}]
         await model.parse_text_response(non_stream_response("a", extra_output=extra_output), out)
         self.assertEqual(out.content, "ab")
-        # No ``usage`` in the response: token counts stay 0 so the summarizer
+        # No ``usage`` in the response: token counts are None so the summarizer
         # falls back to tokenising the prediction.
-        self.assertEqual((out.input_tokens, out.output_tokens), (0, 0))
+        self.assertEqual((out.input_tokens, out.output_tokens), (None, None))
 
     def text_model(self, body_text, status=200, reason=""):
         """Model whose next POST returns ``body_text`` as a non-stream response."""
@@ -321,12 +327,92 @@ class TestVLLMResponsesAPITextResponse(unittest.IsolatedAsyncioTestCase):
         await self.text_model(json.dumps(body)).text_infer({"input": "x"}, out)
         self.assertTrue(out.success)
 
+    async def test_parse_usage_missing_sets_none(self):
+        """Missing / empty ``usage`` reports None so the summarizer tokenises the prediction."""
+        model = make_model()
+        for usage in [None, {}]:
+            with self.subTest(usage=usage):
+                out = RequestOutput()
+                body = non_stream_response("hi", status="completed", usage=usage)
+                if usage is not None:
+                    body["usage"] = usage
+                await model.parse_text_response(body, out)
+                self.assertEqual((out.input_tokens, out.output_tokens), (None, None))
+
+    async def test_parse_usage_partial_dict_defaults_missing_keys(self):
+        out = RequestOutput()
+        await make_model().parse_text_response(
+            non_stream_response("hi", status="completed", usage={"input_tokens": 5}), out
+        )
+        self.assertEqual((out.input_tokens, out.output_tokens), (5, 0))
+
+    async def test_parse_text_response_null_output(self):
+        """``"output": null`` must not raise; content simply stays empty."""
+        body = {"status": "completed", "output": None}
+        out = RequestOutput()
+        await make_model().parse_text_response(body, out)
+        self.assertEqual(out.content, "")
+        self.assertEqual((out.input_tokens, out.output_tokens), (None, None))
+
+    async def test_parse_text_response_null_content(self):
+        """``"content": null`` on a message item must not raise."""
+        body = {"status": "completed", "output": [{"type": "message", "content": None}]}
+        out = RequestOutput()
+        await make_model().parse_text_response(body, out)
+        self.assertEqual(out.content, "")
+
+    async def test_parse_text_response_non_dict_output_items(self):
+        """Non-dict items in ``output`` (e.g. raw strings) are skipped, not indexed."""
+        body = {"status": "completed", "output": ["noise", {"type": "message", "content": "x"}]}
+        out = RequestOutput()
+        await make_model().parse_text_response(body, out)
+        self.assertEqual(out.content, "x")
+
+    async def test_parse_text_response_content_non_list(self):
+        """``content`` that is not a list is skipped instead of being iterated."""
+        body = {"status": "completed", "output": [{"type": "message", "content": "plain"}]}
+        out = RequestOutput()
+        await make_model().parse_text_response(body, out)
+        self.assertEqual(out.content, "")
+
+    async def test_text_infer_failed_with_null_output_is_failure(self):
+        """A failed response with ``"output": null`` reports the server error, no TypeError."""
+        body = non_stream_response(status="failed")
+        body["output"] = None
+        body["error"] = {"code": "server_error", "message": "boom"}
+        out = RequestOutput()
+        await self.text_model(json.dumps(body)).text_infer({"input": "x"}, out)
+        self.assertFalse(out.success)
+        self.assertIn("code=server_error, message=boom", out.error_info)
+
+    async def test_text_infer_resets_pre_populated_output(self):
+        """Re-entry must drop text/error/tokens of a partial previous attempt."""
+        usage = {"input_tokens": 1, "output_tokens": 1}
+        model = self.text_model(json.dumps(non_stream_response("fresh", usage=usage)))
+        out = RequestOutput()
+        out.content = "stale"
+        out.error_info = "stale error"
+        out.input_tokens = 7
+        out.output_tokens = 7
+        await model.text_infer({"input": "x"}, out)
+        self.assertTrue(out.success)
+        self.assertEqual(out.content, "fresh")
+        self.assertEqual(out.error_info, "")
+        self.assertEqual((out.input_tokens, out.output_tokens), (1, 1))
+
 
 class TestVLLMResponsesAPIStreamResponse(unittest.IsolatedAsyncioTestCase):
     async def test_parse_stream_response_text_delta(self):
         out = RequestOutput()
         self.assertTrue(await make_model(stream=True).parse_stream_response(delta("Hel"), out))
         self.assertEqual(out.content, "Hel")
+
+    async def test_parse_stream_response_null_response(self):
+        """``response: null`` on a terminal event must not raise; tokens stay None."""
+        out = RequestOutput()
+        model = make_model(stream=True)
+        self.assertFalse(await model.parse_stream_response({"type": "response.completed", "response": None}, out))
+        self.assertEqual((out.input_tokens, out.output_tokens), (None, None))
 
     async def test_parse_stream_response_empty_delta_not_text(self):
         out = RequestOutput()
@@ -418,8 +504,9 @@ class TestVLLMResponsesAPIStreamInfer(unittest.IsolatedAsyncioTestCase):
         _, out = await self.run_stream(frames)
         self.assertTrue(out.success)
         self.assertEqual(out.content, "Hello")
-        # No ``usage`` on completion -> tokens stay 0 so the summarizer falls back to the tokenizer.
-        self.assertEqual((out.input_tokens, out.output_tokens), (0, 0))
+        # No ``usage`` on completion -> tokens are None so the summarizer
+        # falls back to the tokenizer.
+        self.assertEqual((out.input_tokens, out.output_tokens), (None, None))
 
     async def test_stream_infer_multiline_data(self):
         """SSE allows the payload to span several ``data:`` lines."""
@@ -431,7 +518,7 @@ class TestVLLMResponsesAPIStreamInfer(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(out.success)
         self.assertEqual(out.content, "Hel")
 
-    async def test_time_points_on_text_and_terminal_events(self):
+    async def test_time_points_on_text_events(self):
         """TTFT is the first *text* event, not the first SSE event; empty deltas do not count."""
         events = [
             {"type": "response.created"},
@@ -444,10 +531,57 @@ class TestVLLMResponsesAPIStreamInfer(unittest.IsolatedAsyncioTestCase):
             completed(1, 2),
         ]
         _, out = await self.run_stream([sse(event) for event in events], perf_mode=True)
-        # [0]=request start, one per non-empty text delta, one for the terminal event
-        # (end-to-end latency). Lifecycle events add nothing.
-        self.assertEqual(len(out.time_points), 4)
+        # [0]=request start, one per non-empty text delta. The terminal event
+        # adds no point when text points exist, so the text-less tail between
+        # the last delta and the control frame is never turned into an ITL
+        # sample. Lifecycle events add nothing.
+        self.assertEqual(len(out.time_points), 3)
         self.assertTrue(out.success)
+
+    async def test_time_points_single_token_has_no_itl_tail(self):
+        """A one-token stream keeps exactly [start, first-token]: no extra ITL sample."""
+        _, out = await self.run_stream([sse(delta("x")), sse(completed(1, 1))], perf_mode=True)
+        self.assertTrue(out.success)
+        self.assertEqual(len(out.time_points), 2)
+
+    async def test_time_points_textless_completion_keeps_terminal_point(self):
+        """A terminal event with no text delta still records a second point."""
+        _, out = await self.run_stream([sse(completed(5, 0))], perf_mode=True)
+        self.assertTrue(out.success)
+        self.assertEqual(out.content, "")
+        # [start, terminal] -> latency derivable, ``time_points.size <= 1`` avoided.
+        self.assertEqual(len(out.time_points), 2)
+
+    async def test_output_state_reset_on_stream_infer(self):
+        """A retry re-enters the same ``output``: a fresh attempt starts from empty state."""
+        model = make_model(stream=True)
+        # First attempt succeeds partially and leaves state behind.
+        model.session = stream_session([sse(delta("first")), sse(completed(3, 1))])
+        out = RequestOutput()
+        await model.stream_infer({"input": "x"}, out)
+        self.assertTrue(out.success)
+        self.assertEqual(out.content, "first")
+        self.assertEqual((out.input_tokens, out.output_tokens), (3, 1))
+        # Retry on the same ``output`` must not append to the stale text/tokens.
+        model.session = stream_session([sse(delta("retry")), sse(completed(2, 1))])
+        await model.stream_infer({"input": "x"}, out)
+        self.assertTrue(out.success)
+        self.assertEqual(out.content, "retry")
+        self.assertEqual((out.input_tokens, out.output_tokens), (2, 1))
+
+    async def test_stream_infer_resets_pre_populated_output(self):
+        model = make_model(stream=True)
+        model.session = stream_session([sse(delta("good")), sse(completed(2, 1))])
+        out = RequestOutput()
+        out.content = "stale"
+        out.error_info = "stale error"
+        out.input_tokens = 7
+        out.output_tokens = 7
+        await model.stream_infer({"input": "x"}, out)
+        self.assertTrue(out.success)
+        self.assertEqual(out.content, "good")
+        self.assertEqual(out.error_info, "")
+        self.assertEqual((out.input_tokens, out.output_tokens), (2, 1))
 
     async def test_stream_infer_incomplete_is_success(self):
         _, out = await self.run_stream([sse(delta("trunc")), sse(incomplete(100))])
