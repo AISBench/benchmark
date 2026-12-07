@@ -53,7 +53,7 @@ class TestTaskManager:
             manager.run()
 
         load_details.assert_called_once()
-        assert manager.config_manager.cfg.datasets[0].path == str(source)
+        assert manager.config_manager.cfg.datasets[0].path == str(tmp_path.resolve() / 'qa.csv')
         assert 'E2EL' in (result_dir / 'qa.csv').read_text(encoding='utf-8')
         summary = json.loads((result_dir / 'qa.json').read_text(encoding='utf-8'))
         assert summary['Success Requests']['total'] == 1

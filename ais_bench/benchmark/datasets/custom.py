@@ -51,7 +51,10 @@ def resolve_custom_dataset_path(path, *, file_name=None, allow_cache=False, chec
             return path
         data_file = os.path.join(absolute_path, file_name) if file_name is not None else absolute_path
         if not os.path.isfile(data_file):
-            return _absolute_dataset_path(get_data_path(path, local_mode=True, check_exists=check_cache_exists))
+            cached_path = _absolute_dataset_path(get_data_path(path, local_mode=True, check_exists=check_cache_exists))
+            cached_file = os.path.join(cached_path, file_name) if file_name is not None else cached_path
+            if check_cache_exists or os.path.isfile(cached_file):
+                return cached_path
     return absolute_path
 
 

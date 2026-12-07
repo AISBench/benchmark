@@ -16,6 +16,7 @@ from ais_bench.benchmark.datasets.custom import (
     make_mcq_gen_config,
     make_qa_gen_config,
     parse_example_dataset,
+    normalize_custom_dataset_paths,
     make_custom_dataset_config,
     get_max_token_list_from_meta_json_file,
 )
@@ -276,6 +277,18 @@ class TestHelpers(unittest.TestCase):
                     self.assertEqual(CustomDataset.load('custom.csv')[0]['answer'], 'launch')
                     self.assertEqual(CustomDataset.load(str(builtin_path))[0]['answer'], 'cache')
                     self.assertEqual(CustomDataset.load(f'./{builtin_path.as_posix()}')[0]['answer'], 'launch')
+                    for path, file_name in (('typo.csv', None), ('data', 'typo.csv')):
+                        with self.subTest(path=path, file_name=file_name):
+                            (cache_dir / 'data').mkdir(exist_ok=True)
+                            config = {'path': path, 'file_name': file_name}
+                            normalize_custom_dataset_paths(config, allow_cache=True)
+                            self.assertEqual(config['path'], os.path.join(os.getcwd(), path))
+                            with self.assertRaises(FileNotFoundError) as error:
+                                CustomDataset.load(**config)
+                            expected_file = launch_dir / path
+                            if file_name is not None:
+                                expected_file /= file_name
+                            self.assertEqual(error.exception.filename, str(expected_file))
             finally:
                 os.chdir(original_cwd)
 

@@ -4,6 +4,7 @@ import os.path as osp
 import re
 import inspect
 import json
+import sys
 import tabulate
 from mmengine.config import Config
 
@@ -15,7 +16,6 @@ from ais_bench.benchmark.utils.logging.exceptions import CommandError, AISBenchC
 from ais_bench.benchmark.cli.utils import (
     fill_model_path_if_datasets_need,
     fill_test_range_use_num_prompts,
-    get_config_type,
     recur_convert_config_type,
 )
 from ais_bench.benchmark.utils.response_anomaly import ResponseAnomalyCoordinator
@@ -657,16 +657,36 @@ class ConfigManager:
             return value.__name__
         return str(value).rsplit('.', 1)[-1]
 
+    @staticmethod
+    def _normalize_custom_dataset_config(dataset_cfg):
+        if not (dataset_cfg.get("path") or dataset_cfg.get("meta_path")):
+            return
+        dataset_type = dataset_cfg.get("type")
+        if isinstance(dataset_type, str):
+            from ais_bench.benchmark.registry import LOAD_DATASET
+
+            try:
+                with LOAD_DATASET.switch_scope_and_registry(dataset_cfg.get("_scope_")) as registry:
+                    dataset_type = registry.get(dataset_type)
+            except (ImportError, RuntimeError):
+                # Defer unavailable or invalid dataset types to the actual build.
+                return
+
+        # Resolving a CustomDataset or its subclass already imports this module.
+        # Keep the optional custom-dataset dependencies lazy for other types.
+        custom_module = sys.modules.get("ais_bench.benchmark.datasets.custom")
+        custom_dataset = getattr(custom_module, "CustomDataset", None)
+        if (
+            custom_dataset is not None
+            and isinstance(dataset_type, type)
+            and issubclass(dataset_type, custom_dataset)
+            and dataset_type.load is custom_dataset.load
+        ):
+            custom_module.normalize_custom_dataset_paths(dataset_cfg, allow_cache=True)
+
     def _fill_dataset_configs(self):
         for dataset_cfg in self.cfg["datasets"]:
-            if get_config_type(dataset_cfg.get("type")) in (
-                "CustomDataset",
-                "ais_bench.CustomDataset",
-                "ais_bench.benchmark.datasets.CustomDataset",
-                "ais_bench.benchmark.datasets.custom.CustomDataset",
-            ):
-                from ais_bench.benchmark.datasets.custom import normalize_custom_dataset_paths
-                normalize_custom_dataset_paths(dataset_cfg, allow_cache=True)
+            self._normalize_custom_dataset_config(dataset_cfg)
             if dataset_cfg.get("infer_cfg", None) is None:
                 continue
             fill_test_range_use_num_prompts(

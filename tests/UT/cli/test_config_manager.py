@@ -4,7 +4,9 @@ import unittest
 from unittest import mock
 import tempfile
 import shutil
+import sys
 from pathlib import Path
+from types import ModuleType
 
 from ais_bench.benchmark.cli.config_manager import (
     CustomConfigChecker,
@@ -697,6 +699,67 @@ class TestConfigManager(unittest.TestCase):
                                 self.assertEqual(dataset_cfg.path, path)
             finally:
                 os.chdir(original_cwd)
+
+    def test_direct_custom_dataset_paths_use_resolved_dataset_class(self):
+        from mmengine.config import Config
+
+        from ais_bench.benchmark.datasets.custom import CustomDataset
+        from ais_bench.benchmark.registry import LOAD_DATASET, Registry
+        from ais_bench.benchmark.utils.config.build import build_dataset_from_cfg
+
+        class ProjectDataset(CustomDataset):
+            pass
+
+        class OverrideDataset(CustomDataset):
+            @staticmethod
+            def load(path):
+                return path
+
+        module = ModuleType('pr743_custom_dataset_extension')
+        module.ProjectDataset = ProjectDataset
+        ProjectDataset.__module__ = module.__name__
+        registered_name = 'test_custom_paths.CustomDataset'
+        original_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(LOAD_DATASET.children):
+            root = Path(tmp).resolve()
+            launch = root / 'launch'
+            worker = root / 'worker'
+            launch.mkdir()
+            worker.mkdir()
+            (worker / 'configs').mkdir()
+            for directory in (launch, worker):
+                (directory / 'qa.csv').write_text(f'question,answer\norigin,{directory.name}\n', encoding='utf-8')
+            registry = Registry('test_custom_paths', parent=LOAD_DATASET, scope='test_custom_paths')
+            registry.register_module(name='CustomDataset', module=CustomDataset)
+            self.args.mode = 'perf'
+            self.args.num_prompts = None
+            sys.modules[module.__name__] = module
+            try:
+                for dataset_type in (ProjectDataset, f'{module.__name__}.ProjectDataset', registered_name):
+                    with self.subTest(dataset_type=dataset_type):
+                        os.chdir(launch)
+                        manager = ConfigManager(self.args)
+                        manager.cfg = Config(dict(
+                            datasets=[dict(
+                                type=dataset_type, path='qa.csv',
+                                reader_cfg=dict(input_columns=['question'], output_column='answer'),
+                            )],
+                            work_dir=str(worker),
+                        ), format_python_code=False)
+                        manager.cfg_time_str = 'test'
+                        manager._fill_dataset_configs()
+                        manager._dump_and_reload_config()
+                        saved = manager.cfg.datasets[0]
+                        os.chdir(worker)
+                        self.assertEqual(build_dataset_from_cfg(saved).test[0]['answer'], 'launch')
+                        self.assertEqual(saved.path, str(launch / 'qa.csv'))
+                config = {'type': OverrideDataset, 'path': 'qa.csv'}
+                manager.cfg = {'datasets': [config]}
+                manager._fill_dataset_configs()
+                self.assertEqual(config['path'], 'qa.csv')
+            finally:
+                os.chdir(original_cwd)
+                sys.modules.pop(module.__name__, None)
 
     @mock.patch('ais_bench.benchmark.cli.config_manager.match_cfg_file')
     @mock.patch('ais_bench.benchmark.cli.config_manager.Config.fromfile')
