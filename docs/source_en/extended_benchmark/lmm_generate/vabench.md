@@ -602,7 +602,7 @@ ${PY} "${AISBENCH_ROOT}/ais_bench/tools/vabench/official_prepare.py" \
 
 Script rules:
 
-The script is provided by `ais_bench/tools/vabench/official_prepare.py` in the AISBench workspace, but when executed directly by file path it depends only on the Python standard library, ffmpeg, and the official source; installing AISBench is not required. You can also run `python3 -m ais_bench.tools.vabench.official_prepare --help` from the AISBench source root to see the parameters.
+The script is provided by `tools/vabench/official_prepare.py` in the AISBench workspace, but when executed directly by file path it depends only on the Python standard library, ffmpeg, and the official source; installing AISBench is not required. You can also run `python3 -m ais_bench.tools.vabench.official_prepare --help` from the AISBench source root to see the parameters.
 
 - After removing the `.mp4` suffix, each MP4 file name must exactly equal an `idx` in the official `mapping/final_idx_to_prompt.csv`;
 - Every MP4 must have an audio track; the script uses ffmpeg to extract the first audio track as WAV, without padding silence or re-encoding the video;
