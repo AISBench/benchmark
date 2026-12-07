@@ -1,5 +1,6 @@
 from flask import Response, jsonify
 from api.base_api import load_yaml_config
+from prefix_cache_state import get_tracker
 
 
 class MetricsAPI:
@@ -32,12 +33,22 @@ class MetricsAPI:
         if mode == "error_http":
             return self._error_http_response()
         elif mode == "no_spec":
-            return self._no_spec_response()
+            response = self._no_spec_response()
         elif mode == "static_counters":
-            return self._static_counters_response()
+            response = self._static_counters_response()
         else:
             # 未知 mode，当作 no_spec 处理
-            return self._no_spec_response()
+            response = self._no_spec_response()
+        return self._append_prefix_cache_metrics(response)
+
+    @staticmethod
+    def _append_prefix_cache_metrics(response):
+        """在 200 响应后追加模拟器的 Prefix Cache 指标。"""
+        text = get_tracker().metrics_text()
+        if text:
+            response.set_data(response.get_data(as_text=True) + text)
+            response.mimetype = "text/plain"
+        return response
 
     def _error_http_response(self):
         """返回指定 HTTP 错误码，模拟 /metrics 不可达或服务端错误。"""

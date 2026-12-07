@@ -85,7 +85,7 @@ class DependencyPolicyTest(unittest.TestCase):
         with mock.patch.object(prepare.subprocess, 'check_call') as check_call:
             prepare.install(ROOT)
         commands = [call.args[0] for call in check_call.call_args_list]
-        self.assertEqual(len(commands), 5)
+        self.assertEqual(len(commands), 6)
         for command in commands:
             self.assertEqual(command[:4], [prepare.sys.executable, '-m', 'pip', 'install'])
             self.assertEqual(command[command.index('-c') + 1], CONSTRAINTS)
@@ -93,6 +93,8 @@ class DependencyPolicyTest(unittest.TestCase):
         # Normal dependency resolution installs metadata-only missing requirements,
         # including pathlib, numpy==1.26.4, mpmath==1.3.0, typer and email-validator.
         self.assertNotIn('--no-deps', bfcl)
+        plugin = next(command for command in commands if 'plugins/prefix_cache' in command)
+        self.assertEqual(plugin[4:-2], ['-e', 'plugins/prefix_cache', '--no-deps'])
 
     def test_ut_installs_and_tests_share_one_isolated_python_and_constraints(self):
         # runner context is unavailable in jobs.<job_id>.env, only at step execution.
