@@ -13,6 +13,7 @@ from ais_bench.benchmark.utils.file import match_cfg_file
 from ais_bench.benchmark.utils.config.run import try_fill_in_custom_cfgs
 from ais_bench.benchmark.utils.logging.exceptions import CommandError, AISBenchConfigError
 from ais_bench.benchmark.cli.utils import (
+    drop_non_config_objects,
     fill_model_path_if_datasets_need,
     fill_test_range_use_num_prompts,
     recur_convert_config_type,
@@ -741,6 +742,9 @@ class ConfigManager:
                 config = Config.fromfile(self.args.config, format_python_code=False)
             except BaseException as e:
                 raise AISBenchConfigError(TMAN_CODES.INVAILD_SYNTAX_IN_CFG_CONTENT, f'Config file {self.args.config} contain invaild syntax: {e}')
+            # mmengine 惰性导入会把 `import copy` 这类无别名标准库导入泄漏进
+            # 配置项，dump 出的配置文件无法再次解析，这里先剔除。
+            config = drop_non_config_objects(config)
             config = try_fill_in_custom_cfgs(config)
             CustomConfigChecker(config, self.args.config).check()
             config.merge_from_dict(dict(cli_args = vars(self.args)))

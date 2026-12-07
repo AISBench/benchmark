@@ -1,6 +1,7 @@
 import math
 import sys
 import os
+import types
 from datetime import datetime
 
 from mmengine.config import ConfigDict, Config
@@ -29,6 +30,33 @@ def get_config_type(obj) -> str:
     if isinstance(obj, str):
         return obj
     return f"{obj.__module__}.{obj.__name__}"
+
+
+def drop_non_config_objects(config):
+    """Remove module and function objects leaked into a config by lazy import.
+
+    mmengine's lazy-import parser keeps every top-level name defined in the
+    config file. Standard-library imports without an alias (e.g.
+    ``import copy``) are executed as real imports and are not registered as
+    imported names, so the module object ends up in the parsed config.
+    ``Config.dump`` then renders the module repr into the generated Python
+    file, which fails to parse when the file is reloaded. mmengine's non-lazy
+    parser drops module and function values, so mirror that behavior here.
+
+    Args:
+        config: A ``Config``/``ConfigDict``/``dict`` loaded from a config file.
+
+    Returns:
+        The same config with module and function values removed.
+    """
+    # Use the raw dict to avoid building lazy objects (``ConfigDict.items``
+    # resolves every ``LazyObject`` once lazy import is disabled).
+    cfg_dict = getattr(config, '_cfg_dict', config)
+    if isinstance(cfg_dict, dict):
+        for key in [key for key, value in dict.items(cfg_dict)
+                    if isinstance(value, (types.ModuleType, types.FunctionType))]:
+            del cfg_dict[key]
+    return config
 
 
 def recur_convert_config_type(cfg):
