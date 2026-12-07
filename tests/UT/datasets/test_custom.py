@@ -279,6 +279,53 @@ class TestHelpers(unittest.TestCase):
             finally:
                 os.chdir(original_cwd)
 
+    def test_custom_dataset_paths_keep_parent_components(self):
+        original_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / 'child').mkdir()
+            (root / 'qa.csv').write_text('question,answer\nsample,target\n', encoding='utf-8')
+            (root / 'selection.json').write_text('{"request_count": 1}', encoding='utf-8')
+            data = os.path.join('child', '..', 'qa.csv')
+            meta = os.path.join('child', '..', 'selection.json')
+            try:
+                os.chdir(root)
+                for base in ('', str(root)):
+                    with self.subTest(base=base):
+                        config = make_custom_dataset_config({
+                            'path': os.path.join(base, data),
+                            'meta_path': os.path.join(base, meta),
+                        })
+                        self.assertEqual(config['path'], os.path.join(root, data))
+                        self.assertEqual(config['meta_path'], os.path.join(root, meta))
+            finally:
+                os.chdir(original_cwd)
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX resolves symlinks before parent components')
+    def test_custom_dataset_reads_through_symlink_before_parent_component(self):
+        original_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            sample_dir = root / 'samples'
+            (sample_dir / 'child').mkdir(parents=True)
+            (root / 'link').symlink_to(sample_dir / 'child', target_is_directory=True)
+            (sample_dir / 'qa.csv').write_text('question,answer\nsample,target\nsample,other\n', encoding='utf-8')
+            (root / 'qa.csv').write_text('question,answer\nsample,decoy\n', encoding='utf-8')
+            (sample_dir / 'selection.json').write_text('{"request_count": 1}', encoding='utf-8')
+            (root / 'selection.json').write_text('{"request_count": 2}', encoding='utf-8')
+            try:
+                os.chdir(root)
+                for base in ('', str(root)):
+                    with self.subTest(base=base):
+                        config = make_custom_dataset_config({
+                            'path': os.path.join(base, 'link', '..', 'qa.csv'),
+                            'meta_path': os.path.join(base, 'link', '..', 'selection.json'),
+                        })
+                        loaded = CustomDataset.load(config['path'], meta_path=config['meta_path'])
+                        self.assertEqual([item['answer'] for item in loaded], ['target'])
+            finally:
+                os.chdir(original_cwd)
+
     def test_parse_example_dataset_expanduser_and_absolute_paths(self):
         """测试自定义数据集支持 ~/ 路径展开与绝对路径保留"""
         with tempfile.TemporaryDirectory() as fake_home:

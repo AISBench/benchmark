@@ -640,38 +640,58 @@ class TestConfigManager(unittest.TestCase):
             worker_dir = root / 'worker'
             worker_dir.mkdir()
             (worker_dir / 'configs').mkdir()
+            cache_dir = root / 'cache'
+            cache_dir.mkdir()
 
             data_file = launch_dir / 'direct.csv'
             data_file.write_text('question,answer\n2+2=,4\n2+3=,5\n', encoding='utf-8')
+            cached_file = cache_dir / 'fallback.csv'
+            cached_file.write_text('question,answer\norigin,cache\n', encoding='utf-8')
+            (worker_dir / 'fallback.csv').write_text('question,answer\norigin,worker\n', encoding='utf-8')
+            builtin_file = Path('ais_bench/datasets/custom/qa.csv')
+            (cache_dir / builtin_file.parent).mkdir(parents=True)
+            (cache_dir / builtin_file).write_text('question,answer\norigin,builtin\n', encoding='utf-8')
             meta_file = launch_dir / 'selection.json'
             meta_file.write_text('{"request_count": 1}', encoding='utf-8')
             config_file = root / 'input.py'
-            config_file.write_text(
-                "datasets = [dict(type='ais_bench.benchmark.datasets.custom.CustomDataset', "
-                "path='direct.csv', meta_path='selection.json', "
-                "reader_cfg=dict(input_columns=['question'], output_column='answer'))]\n",
-                encoding='utf-8',
+            cases = (
+                ('ais_bench.benchmark.datasets.custom.CustomDataset', data_file.name, data_file, '4'),
+                ('ais_bench.CustomDataset', data_file.name, data_file, '4'),
+                ('CustomDataset', cached_file.name, cached_file, 'cache'),
+                ('CustomDataset', builtin_file.as_posix(), builtin_file, 'builtin'),
             )
 
             try:
-                os.chdir(launch_dir)
                 self.args.mode = 'perf'
                 self.args.num_prompts = None
-                manager = ConfigManager(self.args)
-                manager.cfg = Config.fromfile(str(config_file), format_python_code=False)
-                manager.cfg.work_dir = str(worker_dir)
-                manager.cfg_time_str = 'test'
-                manager._fill_dataset_configs()
-                manager._dump_and_reload_config()
+                with mock.patch.dict(os.environ, {'AIS_BENCH_DATASETS_CACHE': os.path.join('..', 'cache')}):
+                    for dataset_type, path, expected_file, answer in cases:
+                        with self.subTest(dataset_type=dataset_type, path=path):
+                            os.chdir(launch_dir)
+                            config_file.write_text(
+                                f"datasets = [dict(type={dataset_type!r}, path={path!r}, "
+                                "meta_path='selection.json', "
+                                "reader_cfg=dict(input_columns=['question'], output_column='answer'))]\n",
+                                encoding='utf-8',
+                            )
+                            manager = ConfigManager(self.args)
+                            manager.cfg = Config.fromfile(str(config_file), format_python_code=False)
+                            manager.cfg.work_dir = str(worker_dir)
+                            manager.cfg_time_str = 'test'
+                            manager._fill_dataset_configs()
+                            manager._dump_and_reload_config()
 
-                dataset_cfg = manager.cfg.datasets[0]
-                self.assertEqual(dataset_cfg.path, str(data_file))
-                self.assertEqual(dataset_cfg.meta_path, str(meta_file))
-
-                os.chdir(worker_dir)
-                loaded = build_dataset_from_cfg(dataset_cfg)
-                self.assertEqual(len(loaded.test), 1)
-                self.assertEqual(loaded.test[0]['answer'], '4')
+                            dataset_cfg = manager.cfg.datasets[0]
+                            self.assertEqual(dataset_cfg.meta_path, str(meta_file))
+                            os.chdir(worker_dir)
+                            loaded = build_dataset_from_cfg(dataset_cfg)
+                            self.assertEqual(len(loaded.test), 1)
+                            self.assertEqual(loaded.test[0]['answer'], answer)
+                            if expected_file.is_absolute():
+                                self.assertTrue(os.path.isabs(dataset_cfg.path))
+                                self.assertTrue(os.path.samefile(dataset_cfg.path, expected_file))
+                            else:
+                                self.assertEqual(dataset_cfg.path, path)
             finally:
                 os.chdir(original_cwd)
 

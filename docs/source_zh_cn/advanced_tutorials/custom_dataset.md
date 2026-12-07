@@ -81,7 +81,7 @@ question,answer
 
 AISBench 会展开 `~`，并以启动命令时的工作目录为基准解析 `--custom-dataset-path` 和 `--custom-dataset-meta-path` 的相对路径。在配置文件中直接声明 `CustomDataset` 时，可用 `./` 或 `../` 明确按同一目录解析 `path`。普通相对路径在本地文件不存在时可回退到数据集缓存，以 `ais_bench/datasets/` 开头的相对路径直接从缓存查找。显式指定的 `meta_path` 以启动目录为基准解析。留空时将在数据集同目录查找 `<dataset_filename>.meta.json`。
 
-`outputs/<run>/configs/` 下保存的配置会记录本地自定义数据集解析后的绝对路径，以便任务进程读取同一份文件。如果把保存的配置复制到数据存放位置不同的机器，请在重跑前更新 `path` 及显式指定的 `meta_path`。
+`outputs/<run>/configs/` 下保存的配置会记录为自定义数据集选中的绝对路径，回退到缓存时也会记录选中的路径。`ais_bench/datasets/` 下的内置数据集路径仍相对于缓存目录。数据集和元数据路径保留 `..`，由操作系统按路径顺序处理符号链接和上级目录。如果在数据存放位置不同的机器上使用保存的配置，请在重跑前更新 `path` 及显式指定的 `meta_path`。
 
 其余参数均和普通数据集一致，同样支持通过vllm和mindie两种api访问对应的推理服务化
 

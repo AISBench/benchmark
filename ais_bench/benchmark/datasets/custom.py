@@ -3,6 +3,7 @@ import csv
 import json
 import os
 import math
+from pathlib import PurePath
 import numpy as np
 from typing import List
 
@@ -20,20 +21,37 @@ from ais_bench.benchmark.utils.logging.logger import AISLogger
 from .base import BaseDataset
 
 
+def _absolute_dataset_path(path):
+    """Anchor a path without collapsing parent components across symlinks."""
+    drive, tail = os.path.splitdrive(path)
+    if os.path.isabs(path) and (drive or os.name != 'nt'):
+        return path
+    if path.startswith(('./', f'.{os.sep}')):
+        path = path[2:].lstrip(os.sep + (os.altsep or ''))
+    absolute_path = os.path.join(os.getcwd(), path)
+    if not os.path.isabs(absolute_path):
+        # A Windows drive-relative path uses that drive's working directory.
+        return os.path.join(os.path.abspath(drive), tail)
+    return absolute_path
+
+
 def resolve_custom_dataset_path(path, *, file_name=None, allow_cache=False):
-    """Resolve local files and preserve eligible cache-relative paths."""
+    """Pick the local or cached file, preserving built-in cache-relative paths."""
     if not path:
         return path
-    path = os.path.expanduser(path)
-    absolute_path = os.path.abspath(path)
-    explicit_local_path = path.startswith(('./', '../', '.\\', '..\\', '/'))
-    if allow_cache and not os.path.isabs(path) and not explicit_local_path:
+    raw_path = os.fspath(path)
+    path = os.path.expanduser(raw_path)
+    if os.altsep and path != raw_path:
+        path = path.replace(os.altsep, os.sep)
+    absolute_path = _absolute_dataset_path(path)
+    path_parts = PurePath(path)
+    if allow_cache and not path_parts.anchor and not path.startswith(('./', '../', '.\\', '..\\')):
         # Shipped dataset configs use this namespace for cache-relative paths.
-        if os.path.normpath(path).split(os.sep, 2)[:2] == ['ais_bench', 'datasets']:
+        if path_parts.parts[:2] == ('ais_bench', 'datasets'):
             return path
         data_file = os.path.join(absolute_path, file_name) if file_name is not None else absolute_path
         if not os.path.isfile(data_file):
-            return path
+            return _absolute_dataset_path(get_data_path(path, local_mode=True))
     return absolute_path
 
 

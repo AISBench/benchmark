@@ -661,6 +661,7 @@ class ConfigManager:
         for dataset_cfg in self.cfg["datasets"]:
             if dataset_cfg.get("path") and get_config_type(dataset_cfg.get("type")) in (
                 "CustomDataset",
+                "ais_bench.CustomDataset",
                 "ais_bench.benchmark.datasets.CustomDataset",
                 "ais_bench.benchmark.datasets.custom.CustomDataset",
             ):
