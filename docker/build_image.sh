@@ -195,6 +195,58 @@ fi
 
 echo "镜像验证成功！"
 
+echo "开始验证 Prefix Cache 插件..."
+prefix_cache_validation_output=$(docker run --rm --entrypoint bash ${image_name} -c '
+    set -euo pipefail
+    if [ ! -f /benchmark/plugins/prefix_cache/setup.py ]; then
+        echo "PREFIX_CACHE_SKIPPED"
+        exit 0
+    fi
+    ais-bench-prefix-cache --help > /dev/null
+    echo "prefix_cache cli OK"
+    python3 -c "
+import ais_bench
+from importlib.metadata import entry_points
+eps = [ep for ep in entry_points().select(group=\"ais_bench.benchmark_plugins\") if ep.name == \"prefix_cache\"]
+assert len(eps) == 1, f\"expected 1 prefix_cache entry point, got {len(eps)}: {eps}\"
+pkg = eps[0].load()
+assert pkg.__name__ == \"ais_bench_prefix_cache\", f\"unexpected plugin package: {pkg.__name__}\"
+print(\"prefix_cache entry_point OK\")
+"
+' 2>&1)
+prefix_cache_validation_status=$?
+
+if [ ${prefix_cache_validation_status} -ne 0 ]; then
+    echo "错误：Prefix Cache 插件验证失败（退出码: ${prefix_cache_validation_status}）"
+    echo "输出："
+    echo "${prefix_cache_validation_output}"
+    exit 1
+fi
+
+if echo "${prefix_cache_validation_output}" | grep -F "PREFIX_CACHE_SKIPPED" > /dev/null 2>&1; then
+    echo "提示：当前镜像源码不包含 /benchmark/plugins/prefix_cache/setup.py，跳过 Prefix Cache 插件验证"
+else
+    prefix_cache_checks=(
+        "prefix_cache cli OK"
+        "prefix_cache entry_point OK"
+    )
+    prefix_cache_checks_passed=true
+    for check in "${prefix_cache_checks[@]}"; do
+        if ! echo "${prefix_cache_validation_output}" | grep -F "${check}" > /dev/null 2>&1; then
+            echo "错误：Prefix Cache 插件验证失败，未找到预期内容：${check}"
+            prefix_cache_checks_passed=false
+        fi
+    done
+
+    if [ "${prefix_cache_checks_passed}" = false ]; then
+        echo "错误：Prefix Cache 插件验证输出与预期不符，测试失败"
+        echo "实际测试输出："
+        echo "${prefix_cache_validation_output}"
+        exit 1
+    fi
+    echo "Prefix Cache 插件验证通过！"
+fi
+
 echo "开始验证 Docker 与 Docker Compose 基本命令..."
 
 docker_version_output=$(docker run --rm ${image_name} docker --version 2>&1)
