@@ -1,5 +1,7 @@
 import sys
 import os
+import json
+from pathlib import Path
 import pytest
 from unittest.mock import patch, MagicMock, call
 
@@ -10,6 +12,52 @@ from ais_bench.benchmark.cli.task_manager import TaskManager
 
 
 class TestTaskManager:
+    def test_perf_reuse_summarizes_after_cached_custom_dataset_is_removed(self, tmp_path, monkeypatch):
+        from ais_bench.benchmark.summarizers.default_perf import DefaultPerfSummarizer
+
+        cache_dir = tmp_path / 'cache'
+        cache_dir.mkdir()
+        source = cache_dir / 'qa.csv'
+        source.write_text('question,answer\nsample,data\n', encoding='utf-8')
+        config_file = tmp_path / 'benchmark_config.py'
+        config_file.write_text(
+            "models = [dict(type='VLLMCustomAPIChat', abbr='model', attr='service')]\n"
+            "datasets = [dict(type='CustomDataset', abbr='qa', path='qa.csv')]\n",
+            encoding='utf-8',
+        )
+        work_dir = tmp_path / 'outputs'
+        run_id = '20261207_123456'
+        result_dir = work_dir / run_id / 'performances' / 'model'
+        result_dir.mkdir(parents=True)
+        details = {
+            'id': 0, 'success': True, 'start_time': 1.0, 'end_time': 2.0, 'latency': 1.0,
+            'ttft': 0.2, 'tpot': 0.1, 'itl': [0.1], 'input_tokens': 4, 'output_tokens': 2,
+            'generate_tokens_speed': 2.0,
+        }
+        (result_dir / 'qa_details.jsonl').write_text(json.dumps(details) + '\n', encoding='utf-8')
+        source.rename(tmp_path / 'archived.csv')
+
+        def load_saved_details(summarizer, model_cfg, datasets):
+            path = Path(summarizer.work_dir) / 'performances' / model_cfg['abbr'] / f"{datasets[0]['abbr']}_details.jsonl"
+            saved_request = json.loads(path.read_text(encoding='utf-8'))
+            return {key: [value] for key, value in saved_request.items()}
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('AIS_BENCH_DATASETS_CACHE', str(cache_dir))
+        monkeypatch.setattr(sys, 'argv', [
+            'ais_bench', str(config_file), '--mode', 'perf', '--reuse', run_id, '--work-dir', str(work_dir),
+        ])
+        with patch.object(DefaultPerfSummarizer, '_load_details_perf_data', autospec=True,
+                          side_effect=load_saved_details) as load_details:
+            manager = TaskManager()
+            manager.run()
+
+        load_details.assert_called_once()
+        assert manager.config_manager.cfg.datasets[0].path == str(tmp_path.resolve() / 'qa.csv')
+        assert 'E2EL' in (result_dir / 'qa.csv').read_text(encoding='utf-8')
+        summary = json.loads((result_dir / 'qa.json').read_text(encoding='utf-8'))
+        assert summary['Success Requests']['total'] == 1
+
 
     @pytest.fixture
     def setup_mocks(self):

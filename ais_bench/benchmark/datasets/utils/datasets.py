@@ -34,7 +34,7 @@ def get_cache_dir(default_dir):
     return os.environ.get('AIS_BENCH_DATASETS_CACHE', default_dir)
 
 
-def get_data_path(dataset_path: str, local_mode: bool = True):
+def get_data_path(dataset_path: str, local_mode: bool = True, *, check_exists: bool = True):
     """return dataset id when getting data from ModelScope/HuggingFace repo, otherwise just
     return local path as is.
 
@@ -42,20 +42,22 @@ def get_data_path(dataset_path: str, local_mode: bool = True):
         dataset_path (str): data path
         local_mode (bool): whether to use local path or
             ModelScope/HuggignFace repo
+        check_exists (bool): require a cache-relative path to exist before returning it.
     """
     # update the path with CACHE_DIR
     default_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../") # site-package
     cache_dir = get_cache_dir(default_dir)
 
     # For absolute path customized by the users, will not auto download dataset
-    if dataset_path.startswith('/'):
+    dataset_path = os.path.expanduser(dataset_path)
+    if os.path.isabs(dataset_path) or dataset_path.startswith('/'):
         return dataset_path
 
     # For relative path, with CACHE_DIR
     if local_mode:
         local_path = os.path.join(cache_dir, dataset_path)
 
-        if not os.path.exists(local_path):
+        if check_exists and not os.path.exists(local_path):
             readme_path = os.path.join(default_dir, "README.md")
             raise FileExistsError(f"Dataset path: {local_path} is not exist! " +
                                   "Please check section \"--datasets支持的数据集\" of " +
@@ -110,6 +112,8 @@ def get_meta_json(dataset_path, meta_path):
     ori_meta_path = meta_path
     if not meta_path:
         meta_path = dataset_path + '.meta.json'
+    else:
+        meta_path = os.path.expanduser(meta_path)
     if os.path.exists(meta_path):
         with open(meta_path, 'r', encoding='utf-8') as f:
             meta_json_conf = json.load(f)

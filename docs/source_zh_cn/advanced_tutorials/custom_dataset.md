@@ -79,6 +79,12 @@ question,answer
 |--custom-dataset-data-type|指定自定义数据集的任务类型，目前支持选项[`mcq`,`qa`]，表示选择题类型(`mcq`) 和问答题类型 (`qa`) 两种，未配置时会根据数据集格式自动识别类型，配置时则根据填入参数进行对应格式的解析|--custom-dataset-data-type mcq|
 |--custom-dataset-infer-method|指定自定义数据集的推理类型，目前仅支持选项[`gen`]，未配置时默认为`gen`|--custom-dataset-infer-method gen|
 
+AISBench 会展开 `~`，并以启动命令时的工作目录为基准解析 `--custom-dataset-path` 和 `--custom-dataset-meta-path` 的相对路径。显式指定的数据文件或元数据文件缺失时，AISBench 会直接报错，不会回退到缓存。
+
+在配置文件中直接声明 `CustomDataset` 时，可用 `./` 或 `../` 明确按启动目录解析 `path`。对于普通相对 `path`，只有启动目录下找不到数据文件且缓存中存在对应文件时，AISBench 才会使用缓存文件。两处都找不到文件时，保存的路径仍以启动目录为基准。以 `ais_bench/datasets/` 开头的相对 `path` 直接从缓存查找。显式指定的 `meta_path` 以启动目录为基准解析。无论通过命令行参数还是配置文件，未指定元数据路径或将其留空时，AISBench 都会在数据集同目录查找 `<dataset_filename>.meta.json`。
+
+`outputs/<run>/configs/` 下保存的配置会记录为自定义数据集选中的绝对路径，回退到缓存时也会记录选中的路径。`ais_bench/datasets/` 下的内置数据集路径仍相对于缓存目录。数据集和元数据路径保留 `..`，由操作系统按路径顺序处理符号链接和上级目录。如果在数据存放位置不同的机器上使用保存的配置，请在重跑前更新 `path` 及显式指定的 `meta_path`。在配置中声明 `CustomDataset` 时，`path=''` 配合 `file_name` 可选择缓存根目录中的文件，显式指定的 `meta_path` 仍以启动目录为基准。该配置下的 `--mode perf --reuse` 使用保留的性能产物重新汇总，无需读取原始数据集。
+
 其余参数均和普通数据集一致，同样支持通过vllm和mindie两种api访问对应的推理服务化
 
 ##### 使用 vLLM 评测选择题
@@ -152,11 +158,11 @@ datasets = [
 - `request_count` (str or int): 最终数据集生成request_count条case，数量不足则循环填充，数量超过则截取前request_count条，不设置默认原始数据集的长度。
 - `sampling_mode` (str): 采样数据集的模式，可选值为 `shuffle`、`random`、`default`.
 - `output_config` : 控制每条请求中模型输出等相关选项。
-- `method` (str): 数据分布的类型，可选值为 `uniform`(均匀分布)、`percentage`（百分比分布）。
-- `params` (str): 数据分布设置的参数。
-- `min_value` (str or int): 生成数据最小长度，当method: uniform有效。
-- `max_value` (str or int): 生成数据最大长度，当method: uniform有效。
-- `percentage_distribute` (list): 生成输出长度的百分比分布，当method: percentage有效，格式为二维数组，其中第一个元素表示输出长度，第二个元素表示百分比。
+  - `method` (str): 数据分布的类型，可选值为 `uniform`(均匀分布)、`percentage`（百分比分布）。
+  - `params` (object): 数据分布设置的参数。
+    - `min_value` (str or int): 生成数据最小长度，当method: uniform有效。
+    - `max_value` (str or int): 生成数据最大长度，当method: uniform有效。
+    - `percentage_distribute` (list): 生成输出长度的百分比分布，当method: percentage有效，格式为二维数组，其中第一个元素表示输出长度，第二个元素表示百分比。
 
 #### 配置示例
 

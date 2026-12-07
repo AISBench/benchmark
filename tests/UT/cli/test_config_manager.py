@@ -5,6 +5,9 @@ import unittest
 from unittest import mock
 import tempfile
 import shutil
+import sys
+from pathlib import Path
+from types import ModuleType
 
 from mmengine.config import Config
 
@@ -626,19 +629,193 @@ class TestConfigManager(unittest.TestCase):
         self.assertEqual(result[0]['data_type'], self.args.custom_dataset_data_type)
         self.assertEqual(result[0]['meta_path'], self.args.custom_dataset_meta_path)
 
+    def test_load_datasets_config_custom_dataset_relative_and_expanduser(self):
+        """回归测试 Issue #732：CLI 传入相对路径或 ~/ 路径时应基于当前工作目录解析并正常构建数据集"""
+        from ais_bench.benchmark.utils.config.build import build_dataset_from_cfg
+
+        orig_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as work_tmpdir, tempfile.TemporaryDirectory() as run_tmpdir:
+            try:
+                os.chdir(work_tmpdir)
+                expected_cwd = os.getcwd()
+                with open('custom_data.jsonl', 'w', encoding='utf-8') as f:
+                    f.write(json.dumps({'question': '1+1=', 'A': '1', 'B': '2', 'C': '3', 'answer': 'B'}) + '\n')
+                with open('custom_data.meta.json', 'w', encoding='utf-8') as f:
+                    json.dump({'sampling_mode': 'default', 'request_count': 1}, f)
+
+                self.args.datasets = None
+                self.args.custom_dataset_path = './custom_data.jsonl'
+                self.args.custom_dataset_infer_method = None
+                self.args.custom_dataset_data_type = None
+                self.args.custom_dataset_meta_path = './custom_data.meta.json'
+
+                config_manager = ConfigManager(self.args)
+                datasets = config_manager._load_datasets_config()
+
+                self.assertEqual(len(datasets), 1)
+                self.assertEqual(datasets[0]['path'], os.path.join(expected_cwd, 'custom_data.jsonl'))
+                self.assertEqual(datasets[0]['meta_path'], os.path.join(expected_cwd, 'custom_data.meta.json'))
+
+                # 验证构建出的自定义数据集配置不会再去 benchmark 目录查找相对路径文件
+                os.chdir(run_tmpdir)
+                built_ds = build_dataset_from_cfg(datasets[0])
+                self.assertEqual(len(built_ds.test), 1)
+                self.assertEqual(built_ds.test[0]['answer'], 'B')
+
+                # 验证 ~/ 路径展开以及空字符串 meta_path 分支保持兼容
+                with mock.patch.dict(
+                    os.environ, {'HOME': expected_cwd, 'USERPROFILE': expected_cwd}, clear=False
+                ):
+                    self.args.custom_dataset_path = '~/custom_data.jsonl'
+                    self.args.custom_dataset_meta_path = ''
+                    tilde_datasets = config_manager._load_datasets_config()
+                    self.assertEqual(tilde_datasets[0]['path'], os.path.join(expected_cwd, 'custom_data.jsonl'))
+                    self.assertEqual(tilde_datasets[0]['meta_path'], '')
+            finally:
+                os.chdir(orig_cwd)
+
     def test_load_datasets_config_no_datasets_no_custom(self):
         """测试未指定数据集且未指定自定义数据集路径时的错误处理"""
-        # 设置参数
         self.args.datasets = None
-        self.args.custom_dataset_path = None
-
-        # 创建ConfigManager实例并调用方法
         config_manager = ConfigManager(self.args)
 
-        # 验证异常
-        with self.assertRaises(CommandError) as cm:
-            config_manager._load_datasets_config()
-        self.assertEqual(cm.exception.error_code_str, TMAN_CODES.CMD_MISS_REQUIRED_ARG.full_code)
+        for path in (None, ''):
+            with self.subTest(path=path):
+                self.args.custom_dataset_path = path
+                with self.assertRaises(CommandError) as cm:
+                    config_manager._load_datasets_config()
+                self.assertEqual(cm.exception.error_code_str, TMAN_CODES.CMD_MISS_REQUIRED_ARG.full_code)
+
+    def test_direct_custom_dataset_paths_survive_config_dump_and_cwd_change(self):
+        from mmengine.config import Config
+        from ais_bench.benchmark.utils.config.build import build_dataset_from_cfg
+
+        original_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            launch_dir = root / 'launch'
+            launch_dir.mkdir()
+            worker_dir = root / 'worker'
+            worker_dir.mkdir()
+            (worker_dir / 'configs').mkdir()
+            cache_dir = root / 'cache'
+            cache_dir.mkdir()
+
+            data_file = launch_dir / 'direct.csv'
+            data_file.write_text('question,answer\n2+2=,4\n2+3=,5\n', encoding='utf-8')
+            cached_file = cache_dir / 'fallback.csv'
+            cached_file.write_text('question,answer\norigin,cache\n', encoding='utf-8')
+            (cache_dir / 'root.csv').write_text('question,answer\norigin,root-cache\norigin,extra\n', encoding='utf-8')
+            (worker_dir / 'fallback.csv').write_text('question,answer\norigin,worker\n', encoding='utf-8')
+            builtin_file = Path('ais_bench/datasets/custom/qa.csv')
+            (cache_dir / builtin_file.parent).mkdir(parents=True)
+            (cache_dir / builtin_file).write_text('question,answer\norigin,builtin\n', encoding='utf-8')
+            meta_file = launch_dir / 'selection.json'
+            meta_file.write_text('{"request_count": 1}', encoding='utf-8')
+            (worker_dir / 'selection.json').write_text('{"request_count": 2}', encoding='utf-8')
+            config_file = root / 'input.py'
+            cases = (
+                ('ais_bench.benchmark.datasets.custom.CustomDataset', data_file.name, None, data_file, '4'),
+                ('ais_bench.CustomDataset', data_file.name, None, data_file, '4'),
+                ('CustomDataset', cached_file.name, None, cached_file, 'cache'),
+                ('CustomDataset', builtin_file.as_posix(), None, None, 'builtin'),
+                ('CustomDataset', '', 'root.csv', None, 'root-cache'),
+            )
+
+            try:
+                self.args.mode = 'perf'
+                self.args.num_prompts = None
+                with mock.patch.dict(os.environ, {'AIS_BENCH_DATASETS_CACHE': os.path.join('..', 'cache')}):
+                    for dataset_type, path, file_name, expected_file, answer in cases:
+                        with self.subTest(dataset_type=dataset_type, path=path):
+                            os.chdir(launch_dir)
+                            config_file.write_text(
+                                f"datasets = [dict(type={dataset_type!r}, path={path!r}, "
+                                f"file_name={file_name!r}, meta_path='selection.json', "
+                                "reader_cfg=dict(input_columns=['question'], output_column='answer'))]\n",
+                                encoding='utf-8',
+                            )
+                            manager = ConfigManager(self.args)
+                            manager.cfg = Config.fromfile(str(config_file), format_python_code=False)
+                            manager.cfg.work_dir = str(worker_dir)
+                            manager.cfg_time_str = 'test'
+                            manager._fill_dataset_configs()
+                            manager._dump_and_reload_config()
+
+                            dataset_cfg = manager.cfg.datasets[0]
+                            os.chdir(worker_dir)
+                            loaded = build_dataset_from_cfg(dataset_cfg)
+                            self.assertEqual(len(loaded.test), 1)
+                            self.assertEqual(loaded.test[0]['answer'], answer)
+                            self.assertEqual(dataset_cfg.meta_path, str(meta_file))
+                            if expected_file is not None:
+                                self.assertTrue(os.path.isabs(dataset_cfg.path))
+                                self.assertTrue(os.path.samefile(dataset_cfg.path, expected_file))
+                            else:
+                                self.assertEqual(dataset_cfg.path, path)
+            finally:
+                os.chdir(original_cwd)
+
+    def test_direct_custom_dataset_paths_use_resolved_dataset_class(self):
+        from mmengine.config import Config
+
+        from ais_bench.benchmark.datasets.custom import CustomDataset
+        from ais_bench.benchmark.registry import LOAD_DATASET, Registry
+        from ais_bench.benchmark.utils.config.build import build_dataset_from_cfg
+
+        class ProjectDataset(CustomDataset):
+            pass
+
+        class OverrideDataset(CustomDataset):
+            @staticmethod
+            def load(path):
+                return path
+
+        module = ModuleType('pr743_custom_dataset_extension')
+        module.ProjectDataset = ProjectDataset
+        ProjectDataset.__module__ = module.__name__
+        registered_name = 'test_custom_paths.CustomDataset'
+        original_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(LOAD_DATASET.children):
+            root = Path(tmp).resolve()
+            launch = root / 'launch'
+            worker = root / 'worker'
+            launch.mkdir()
+            worker.mkdir()
+            (worker / 'configs').mkdir()
+            for directory in (launch, worker):
+                (directory / 'qa.csv').write_text(f'question,answer\norigin,{directory.name}\n', encoding='utf-8')
+            registry = Registry('test_custom_paths', parent=LOAD_DATASET, scope='test_custom_paths')
+            registry.register_module(name='CustomDataset', module=CustomDataset)
+            self.args.mode = 'perf'
+            self.args.num_prompts = None
+            sys.modules[module.__name__] = module
+            try:
+                for dataset_type in (ProjectDataset, f'{module.__name__}.ProjectDataset', registered_name):
+                    with self.subTest(dataset_type=dataset_type):
+                        os.chdir(launch)
+                        manager = ConfigManager(self.args)
+                        manager.cfg = Config(dict(
+                            datasets=[dict(
+                                type=dataset_type, path='qa.csv',
+                                reader_cfg=dict(input_columns=['question'], output_column='answer'),
+                            )],
+                            work_dir=str(worker),
+                        ), format_python_code=False)
+                        manager.cfg_time_str = 'test'
+                        manager._fill_dataset_configs()
+                        manager._dump_and_reload_config()
+                        saved = manager.cfg.datasets[0]
+                        os.chdir(worker)
+                        self.assertEqual(build_dataset_from_cfg(saved).test[0]['answer'], 'launch')
+                        self.assertEqual(saved.path, str(launch / 'qa.csv'))
+                config = {'type': OverrideDataset, 'path': 'qa.csv'}
+                manager.cfg = {'datasets': [config]}
+                manager._fill_dataset_configs()
+                self.assertEqual(config['path'], 'qa.csv')
+            finally:
+                os.chdir(original_cwd)
+                sys.modules.pop(module.__name__, None)
 
     @mock.patch('ais_bench.benchmark.cli.config_manager.match_cfg_file')
     @mock.patch('ais_bench.benchmark.cli.config_manager.Config.fromfile')

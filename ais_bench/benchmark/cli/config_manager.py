@@ -4,6 +4,7 @@ import os.path as osp
 import re
 import inspect
 import json
+import sys
 import tabulate
 from mmengine.config import Config
 
@@ -657,8 +658,36 @@ class ConfigManager:
             return value.__name__
         return str(value).rsplit('.', 1)[-1]
 
+    @staticmethod
+    def _normalize_custom_dataset_config(dataset_cfg):
+        if not (dataset_cfg.get("path") or dataset_cfg.get("meta_path")):
+            return
+        dataset_type = dataset_cfg.get("type")
+        if isinstance(dataset_type, str):
+            from ais_bench.benchmark.registry import LOAD_DATASET
+
+            try:
+                with LOAD_DATASET.switch_scope_and_registry(dataset_cfg.get("_scope_")) as registry:
+                    dataset_type = registry.get(dataset_type)
+            except (ImportError, RuntimeError):
+                # Defer unavailable or invalid dataset types to the actual build.
+                return
+
+        # Resolving a CustomDataset or its subclass already imports this module.
+        # Keep the optional custom-dataset dependencies lazy for other types.
+        custom_module = sys.modules.get("ais_bench.benchmark.datasets.custom")
+        custom_dataset = getattr(custom_module, "CustomDataset", None)
+        if (
+            custom_dataset is not None
+            and isinstance(dataset_type, type)
+            and issubclass(dataset_type, custom_dataset)
+            and dataset_type.load is custom_dataset.load
+        ):
+            custom_module.normalize_custom_dataset_paths(dataset_cfg, allow_cache=True)
+
     def _fill_dataset_configs(self):
         for dataset_cfg in self.cfg["datasets"]:
+            self._normalize_custom_dataset_config(dataset_cfg)
             if dataset_cfg.get("infer_cfg", None) is None:
                 continue
             fill_test_range_use_num_prompts(
@@ -997,11 +1026,11 @@ class ConfigManager:
                     if not dataset_cfg_exist:
                         raise AISBenchConfigError(TMAN_CODES.CFG_CONTENT_MISS_REQUIRED_PARAM, f"Config file {dataset[1]} does not contain a param end with {dataset_key_suffix}!")
         else:
+            if not self.args.custom_dataset_path:
+                raise CommandError(TMAN_CODES.CMD_MISS_REQUIRED_ARG, 'You must specify a custom dataset path, or specify --datasets.')
             # lazily import custom dataset support to avoid pulling the
             # huggingface `datasets` dependency in isolated environments
             from ais_bench.benchmark.datasets.custom import make_custom_dataset_config
-            if self.args.custom_dataset_path is None:
-                raise CommandError(TMAN_CODES.CMD_MISS_REQUIRED_ARG, 'You must specify a custom dataset path, or specify --datasets.')
             dataset = {'path': self.args.custom_dataset_path}
             if self.args.custom_dataset_infer_method is not None:
                 dataset['infer_method'] = self.args.custom_dataset_infer_method

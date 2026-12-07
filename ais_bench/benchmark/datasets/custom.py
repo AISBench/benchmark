@@ -3,6 +3,7 @@ import csv
 import json
 import os
 import math
+from pathlib import PurePath
 import numpy as np
 from typing import List
 
@@ -18,6 +19,52 @@ from ais_bench.benchmark.utils.core.types import check_meta_json_dict, check_out
 from ais_bench.benchmark.utils.logging.logger import AISLogger
 
 from .base import BaseDataset
+
+
+def _absolute_dataset_path(path):
+    """Anchor a path without collapsing parent components across symlinks."""
+    drive, tail = os.path.splitdrive(path)
+    if os.path.isabs(path) and (drive or os.name != 'nt'):
+        return path
+    if path.startswith(('./', f'.{os.sep}')):
+        path = path[2:].lstrip(os.sep + (os.altsep or ''))
+    absolute_path = os.path.join(os.getcwd(), path)
+    if not os.path.isabs(absolute_path):
+        # A Windows drive-relative path uses that drive's working directory.
+        return os.path.join(os.path.abspath(drive), tail)
+    return absolute_path
+
+
+def resolve_custom_dataset_path(path, *, file_name=None, allow_cache=False, check_cache_exists=True):
+    """Pick the local or cached file, preserving built-in cache-relative paths."""
+    if not path:
+        return path
+    raw_path = os.fspath(path)
+    path = os.path.expanduser(raw_path)
+    if os.altsep and path != raw_path:
+        path = path.replace(os.altsep, os.sep)
+    absolute_path = _absolute_dataset_path(path)
+    path_parts = PurePath(path)
+    if allow_cache and not path_parts.anchor and not path.startswith(('./', '../', '.\\', '..\\')):
+        # Compare the cache namespace using the platform's path case rules.
+        if PurePath(*path_parts.parts[:2]) == PurePath('ais_bench/datasets'):
+            return path
+        data_file = os.path.join(absolute_path, file_name) if file_name is not None else absolute_path
+        if not os.path.isfile(data_file):
+            cached_path = _absolute_dataset_path(get_data_path(path, local_mode=True, check_exists=check_cache_exists))
+            cached_file = os.path.join(cached_path, file_name) if file_name is not None else cached_path
+            if check_cache_exists or os.path.isfile(cached_file):
+                return cached_path
+    return absolute_path
+
+
+def normalize_custom_dataset_paths(config, *, allow_cache=False):
+    if config.get('path'):
+        config['path'] = resolve_custom_dataset_path(
+            config['path'], file_name=config.get('file_name'), allow_cache=allow_cache, check_cache_exists=False,
+        )
+    if config.get('meta_path'):
+        config['meta_path'] = resolve_custom_dataset_path(config['meta_path'])
 
 
 class OptionSimAccEvaluator(BaseEvaluator):
@@ -100,6 +147,7 @@ class CustomDataset(BaseDataset):
 
     @staticmethod
     def load(path, file_name=None, meta_path='', local_mode=False):
+        path = resolve_custom_dataset_path(path, file_name=file_name, allow_cache=True)
         path = get_data_path(path, local_mode=True)
         if file_name is not None:
             path = os.path.join(path, file_name)
@@ -117,7 +165,7 @@ class CustomDataset(BaseDataset):
             max_out_len = d.pop("max_tokens", None)
             if max_out_len is not None:
                 d["max_out_len"] = max_out_len
-        meta_json_conf = get_meta_json(path, meta_path)
+        meta_json_conf = get_meta_json(path, resolve_custom_dataset_path(meta_path))
         if meta_json_conf:
             meta_json_conf = check_meta_json_dict(meta_json_conf)
             sample_mode = meta_json_conf.get('sampling_mode', 'default')
@@ -233,6 +281,8 @@ def make_qa_gen_config(meta, logger):
 
 def parse_example_dataset(config):
     # config -> .meta.jsonl -> parsed_results
+    config = copy.deepcopy(config)
+    normalize_custom_dataset_paths(config)
     path = config['path']
 
     # load sample and get parsed_meta
@@ -271,18 +321,8 @@ def parse_example_dataset(config):
     parsed_meta['data_type'] = 'mcq' if len(options) > 1 else 'qa'
     parsed_meta['infer_method'] = 'gen'
 
-    # get meta data path
     parsed_meta['meta_path'] = config.get('meta_path')
-
-    # get config meta
-    config_meta = copy.deepcopy(config)
-
-    # merge meta
-    meta = {}
-    meta.update(parsed_meta)
-    meta.update(config_meta)
-
-    return meta
+    return {**parsed_meta, **config}
 
 
 def make_custom_dataset_config(config):
