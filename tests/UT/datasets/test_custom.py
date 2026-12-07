@@ -264,12 +264,14 @@ class TestHelpers(unittest.TestCase):
             launch_dir = root / 'launch'
             cache_dir = root / 'cache'
             builtin_path = Path('ais_bench/datasets/custom/qa.csv')
+            uppercase_path = Path('AIS_BENCH/DATASETS/custom/qa.csv')
             for parent in (launch_dir, cache_dir):
-                (parent / builtin_path.parent).mkdir(parents=True)
                 sample = 'launch' if parent == launch_dir else 'cache'
                 contents = f'question,answer\norigin,{sample}\n'
+                for path in (builtin_path, uppercase_path):
+                    (parent / path.parent).mkdir(parents=True, exist_ok=True)
+                    (parent / path).write_text(contents, encoding='utf-8')
                 (parent / 'custom.csv').write_text(contents, encoding='utf-8')
-                (parent / builtin_path).write_text(contents, encoding='utf-8')
 
             try:
                 os.chdir(launch_dir)
@@ -277,6 +279,12 @@ class TestHelpers(unittest.TestCase):
                     self.assertEqual(CustomDataset.load('custom.csv')[0]['answer'], 'launch')
                     self.assertEqual(CustomDataset.load(str(builtin_path))[0]['answer'], 'cache')
                     self.assertEqual(CustomDataset.load(f'./{builtin_path.as_posix()}')[0]['answer'], 'launch')
+                    uppercase_cfg = {'path': str(uppercase_path)}
+                    normalize_custom_dataset_paths(uppercase_cfg, allow_cache=True)
+                    expected = 'cache' if os.name == 'nt' else 'launch'
+                    self.assertEqual(CustomDataset.load(str(uppercase_path))[0]['answer'], expected)
+                    self.assertEqual(CustomDataset.load(**uppercase_cfg)[0]['answer'], expected)
+                    self.assertEqual(CustomDataset.load(f'./{uppercase_path.as_posix()}')[0]['answer'], 'launch')
                     for path, file_name in (('typo.csv', None), ('data', 'typo.csv')):
                         with self.subTest(path=path, file_name=file_name):
                             (cache_dir / 'data').mkdir(exist_ok=True)

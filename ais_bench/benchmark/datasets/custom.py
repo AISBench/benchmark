@@ -46,8 +46,8 @@ def resolve_custom_dataset_path(path, *, file_name=None, allow_cache=False, chec
     absolute_path = _absolute_dataset_path(path)
     path_parts = PurePath(path)
     if allow_cache and not path_parts.anchor and not path.startswith(('./', '../', '.\\', '..\\')):
-        # Shipped dataset configs use this namespace for cache-relative paths.
-        if path_parts.parts[:2] == ('ais_bench', 'datasets'):
+        # Compare the cache namespace using the platform's path case rules.
+        if PurePath(*path_parts.parts[:2]) == PurePath('ais_bench/datasets'):
             return path
         data_file = os.path.join(absolute_path, file_name) if file_name is not None else absolute_path
         if not os.path.isfile(data_file):
