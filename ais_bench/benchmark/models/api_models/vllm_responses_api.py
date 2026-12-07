@@ -226,20 +226,23 @@ class VLLMResponsesAPI(BaseAPIModel):
         return False
 
     @staticmethod
-    def _sse_data(frame: bytes) -> Optional[str]:
-        """Join the ``data:`` lines of one SSE frame, or None if it has none.
+    def _parse_sse_frame(frame: bytes) -> tuple[str, Optional[str]]:
+        """Return the SSE event name and joined data (None for frames without data).
 
         ``iter_lines`` yields blank-line-delimited frames. Besides ``data:`` the
         Responses API sends ``event:`` lines, either in the same frame as the
         payload (OpenAI) or as a frame of their own (vLLM), so ``data:`` cannot
         simply be stripped from the whole frame.
         """
+        event_name = ""
         data = []
         for line in frame.decode("utf-8").splitlines():
             line = line.strip()
             if line.startswith("data:"):
                 data.append(line[len("data:") :].strip())
-        return "\n".join(data) if data else None
+            elif line.startswith("event:"):
+                event_name = line[len("event:") :].strip()
+        return event_name, "\n".join(data) if data else None
 
     @staticmethod
     def _describe_error(where: str, payload: dict) -> str:
@@ -254,6 +257,23 @@ class VLLMResponsesAPI(BaseAPIModel):
             fields = [f"{key}={error[key]}" for key in ("code", "message", "param") if error.get(key) is not None]
             error = ", ".join(fields) or "no error details"
         return f"Responses API {where}: {error}"
+
+    async def _http_error_info(self, response) -> str:
+        status = f"HTTP {response.status}"
+        if response.reason:
+            status += f" {response.reason}"
+        body = (await response.text(errors="replace")).strip()
+        if not body:
+            return status
+        try:
+            payload = json.loads(body)
+        except json.JSONDecodeError:
+            payload = None
+        if isinstance(payload, dict) and payload.get("error"):
+            return self._describe_error(status, payload)
+        # Gateways may send an entire HTML error page.
+        excerpt = body[:512] + "..." if len(body) > 512 else body
+        return f"{status}: {excerpt}"
 
     async def stream_infer(self, request_body: dict, output: Output):
         """Streaming request against ``/v1/responses``.
@@ -277,16 +297,17 @@ class VLLMResponsesAPI(BaseAPIModel):
         output.error_info = ""
         output.input_tokens = 0
         output.output_tokens = 0
+        output.extra_details_data.pop("response_anomaly_payload", None)
         await output.record_time_point()
         terminal_event = None
         recorded_text_point = False
         async with self.session.post(url=self.url, json=request_body, headers=self.headers) as response:
             if response.status != 200:
-                output.error_info = response.reason
+                output.error_info = await self._http_error_info(response)
                 output.success = False
                 return
             async for frame in self.iter_lines(response.content):
-                payload = self._sse_data(frame)
+                event_name, payload = self._parse_sse_frame(frame)
                 if not payload:
                     continue
                 if payload == "[DONE]":
@@ -302,6 +323,8 @@ class VLLMResponsesAPI(BaseAPIModel):
                         MODEL_CODES.PARSE_TEXT_RSP_INVALID_FORMAT,
                         "Unexpected response format. Please check 'error_info' in ***_failed.jsonl for more information.",
                     )
+                if event_name:
+                    data.setdefault("type", event_name)
                 is_text = await self.parse_stream_response(data, output)
                 self._accumulate_response_anomaly_payload(data, output)
                 event_type = data.get("type")
@@ -319,22 +342,18 @@ class VLLMResponsesAPI(BaseAPIModel):
                         await output.record_time_point()
                     terminal_event = event_type
                     break
-        if terminal_event in (EVENT_COMPLETED, EVENT_INCOMPLETE):
-            output.success = True
-        else:
+        if terminal_event is None:
             output.success = False
-            output.error_info = output.error_info or (
-                "Responses API stream closed before a terminal event "
-                "(response.completed / response.failed / response.incomplete)."
-            )
+            # generate() retries exceptions. Explicit server failures above
+            # already carry a final result and should not be replayed.
+            raise ConnectionError("Responses API stream closed before a terminal event.")
+        output.success = terminal_event in (EVENT_COMPLETED, EVENT_INCOMPLETE)
 
     async def text_infer(self, request_body, output: Output):
         """Non-streaming request against ``/v1/responses``.
 
-        Same as the base class, but a non-200 HTTP status or a response whose
-        ``status`` is ``failed`` is recorded as a failure instead of silently
-        succeeding. ``incomplete`` (e.g. ``max_output_tokens`` reached) is a
-        normal end of the request.
+        A successful response has HTTP status 200, no error and a terminal
+        status of ``completed`` or ``incomplete`` (e.g. the token limit was reached).
         """
         # Re-enter after a retry: the base class reuses the same ``output`` and
         # only clears ``time_points``, so drop the state of a partial previous
@@ -346,7 +365,7 @@ class VLLMResponsesAPI(BaseAPIModel):
         await output.record_time_point()
         async with self.session.post(url=self.url, json=request_body, headers=self.headers) as response:
             if response.status != 200:
-                output.error_info = response.reason
+                output.error_info = await self._http_error_info(response)
                 output.success = False
                 return
             raw_data = await response.text()
@@ -366,7 +385,7 @@ class VLLMResponsesAPI(BaseAPIModel):
             # Handle the failure payload first so that malformed output (e.g.
             # ``"output": null``) on a failed response can never mask the real
             # server error with a spurious TypeError.
-            if data.get("error") or status == "failed":
+            if data.get("error") is not None or status not in ("completed", "incomplete"):
                 output.success = False
                 output.error_info = self._describe_error(f"returned status '{status}'", data)
                 self._record_response_anomaly_payload(data, output)

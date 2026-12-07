@@ -98,7 +98,7 @@ class FakeResponse:
         self.content = FakeContent(frames or [])
         self._text = text
 
-    async def text(self):
+    async def text(self, *, errors="strict"):
         return self._text or ""
 
     async def __aenter__(self):
@@ -279,10 +279,14 @@ class TestVLLMResponsesAPITextResponse(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(out.time_points), 2)
 
     async def test_text_infer_http_error(self):
+        body = {"error": {"code": "invalid_value", "message": "invalid limit", "param": "max_output_tokens"}}
         out = RequestOutput()
-        await self.text_model(None, status=500, reason="Internal Server Error").text_infer({"input": "x"}, out)
+        await self.text_model(json.dumps(body), status=400).text_infer({"input": "x"}, out)
         self.assertFalse(out.success)
-        self.assertEqual(out.error_info, "Internal Server Error")
+        self.assertEqual(
+            out.error_info,
+            "Responses API HTTP 400: code=invalid_value, message=invalid limit, param=max_output_tokens",
+        )
 
     async def test_text_infer_invalid_json(self):
         out = RequestOutput()
@@ -313,19 +317,22 @@ class TestVLLMResponsesAPITextResponse(unittest.IsolatedAsyncioTestCase):
     async def test_text_infer_error_object_is_failure(self):
         """A 200 response that carries an ``error`` object is not a success either."""
         body = non_stream_response()
-        body.pop("status")
         body["error"] = {"message": "boom"}
         out = RequestOutput()
         await self.text_model(json.dumps(body)).text_infer({"input": "x"}, out)
         self.assertFalse(out.success)
         self.assertIn("message=boom", out.error_info)
 
-    async def test_text_infer_status_absent_is_success(self):
-        body = non_stream_response("ok")
-        body.pop("status")
-        out = RequestOutput()
-        await self.text_model(json.dumps(body)).text_infer({"input": "x"}, out)
-        self.assertTrue(out.success)
+    async def test_text_infer_rejects_unsuccessful_or_missing_status(self):
+        for status in ("cancelled", "in_progress", "unknown", None):
+            with self.subTest(status=status):
+                body = non_stream_response(status=status)
+                if status is None:
+                    del body["status"]
+                out = RequestOutput()
+                await self.text_model(json.dumps(body)).text_infer({"input": "x"}, out)
+                self.assertFalse(out.success)
+                self.assertIn(f"status '{status}'", out.error_info)
 
     async def test_parse_usage_missing_sets_none(self):
         """Missing / empty ``usage`` reports None so the summarizer tokenises the prediction."""
@@ -363,7 +370,8 @@ class TestVLLMResponsesAPITextResponse(unittest.IsolatedAsyncioTestCase):
 
     async def test_parse_text_response_non_dict_output_items(self):
         """Non-dict items in ``output`` (e.g. raw strings) are skipped, not indexed."""
-        body = {"status": "completed", "output": ["noise", {"type": "message", "content": "x"}]}
+        body = non_stream_response("x")
+        body["output"].insert(0, "noise")
         out = RequestOutput()
         await make_model().parse_text_response(body, out)
         self.assertEqual(out.content, "x")
@@ -473,10 +481,11 @@ class TestVLLMResponsesAPIStreamResponse(unittest.IsolatedAsyncioTestCase):
         # ``error`` is null: no error code is fabricated.
         self.assertEqual(describe("x", {"status": "failed", "error": None}), "Responses API x: no error details")
 
-    async def test_sse_data_joins_data_lines_and_ignores_others(self):
+    async def test_parse_sse_frame_extracts_event_and_joins_data_lines(self):
         frame = b'id: 1\nevent: response.created\ndata: {"type":\ndata: "response.created"}'
-        self.assertEqual(VLLMResponsesAPI._sse_data(frame), '{"type":\n"response.created"}')
-        self.assertIsNone(VLLMResponsesAPI._sse_data(b"event: response.created"))
+        parse = VLLMResponsesAPI._parse_sse_frame
+        self.assertEqual(parse(frame), ("response.created", '{"type":\n"response.created"}'))
+        self.assertEqual(parse(b"event: response.created"), ("response.created", None))
 
 
 class TestVLLMResponsesAPIStreamInfer(unittest.IsolatedAsyncioTestCase):
@@ -494,6 +503,21 @@ class TestVLLMResponsesAPIStreamInfer(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(out.success)
         self.assertEqual(out.content, "Hello")
         self.assertEqual((out.input_tokens, out.output_tokens), (5, 2))
+
+    async def test_stream_infer_uses_event_name_when_type_is_absent(self):
+        frames = [
+            b'event: response.output_text.delta\ndata: {"delta": "Hi"}\n\n',
+            b'event: response.completed\ndata: {"response": {"usage": {"input_tokens": 5, "output_tokens": 1}}}\n\n',
+        ]
+        _, out = await self.run_stream(frames)
+        self.assertTrue(out.success)
+        self.assertEqual(out.content, "Hi")
+        self.assertEqual((out.input_tokens, out.output_tokens), (5, 1))
+
+    async def test_stream_infer_prefers_payload_type(self):
+        frame = b'event: error\ndata: {"type": "response.completed"}\n\n'
+        _, out = await self.run_stream([frame])
+        self.assertTrue(out.success)
 
     async def test_stream_infer_event_only_frames(self):
         """vLLM layout: the ``event:`` line is sent as a frame of its own after ``data:``."""
@@ -611,14 +635,17 @@ class TestVLLMResponsesAPIStreamInfer(unittest.IsolatedAsyncioTestCase):
     async def test_stream_infer_closes_without_terminal_event(self):
         for frames in [[], [sse(delta("a")), sse(delta("b"))]]:
             with self.subTest(frames=frames):
-                _, out = await self.run_stream(frames)
-                self.assertFalse(out.success)
-                self.assertIn("closed before a terminal event", out.error_info)
+                with self.assertRaisesRegex(ConnectionError, "closed before a terminal event"):
+                    await self.run_stream(frames)
 
     async def test_stream_infer_http_error(self):
-        _, out = await self.run_stream([sse(delta("a"))], status=503, reason="Service Unavailable")
+        body = "upstream unavailable " + "x" * 1000
+        model = make_model(stream=True)
+        model.session = FakeSession(FakeResponse(text=body, status=503, reason="Service Unavailable"))
+        out = RequestOutput()
+        await model.stream_infer({"input": "x"}, out)
         self.assertFalse(out.success)
-        self.assertEqual(out.error_info, "Service Unavailable")
+        self.assertEqual(out.error_info, "HTTP 503 Service Unavailable: " + body[:512] + "...")
 
     async def test_stream_infer_invalid_json(self):
         model = make_model(stream=True)
@@ -637,9 +664,11 @@ class TestVLLMResponsesAPIStreamInfer(unittest.IsolatedAsyncioTestCase):
             b"data: [DONE]\n\n",
             sse(delta("ignored")),
         ]
-        _, out = await self.run_stream(frames)
-        # [DONE] ends the stream but is not a Responses API terminal event -> failed.
-        self.assertFalse(out.success)
+        model = make_model(stream=True)
+        model.session = stream_session(frames)
+        out = RequestOutput()
+        with self.assertRaisesRegex(ConnectionError, "closed before a terminal event"):
+            await model.stream_infer({"input": "x"}, out)
         self.assertEqual(out.content, "x")
 
     async def test_stream_infer_split_frames_across_chunks(self):
@@ -664,6 +693,41 @@ class TestVLLMResponsesAPIStreamInfer(unittest.IsolatedAsyncioTestCase):
 
 
 class TestVLLMResponsesAPIGenerate(unittest.IsolatedAsyncioTestCase):
+    async def test_generate_retries_truncated_stream(self):
+        abandoned = dict(delta("abandoned"), token_ids=[99], topk_logprobs=[{}])
+        session = MagicMock()
+        session.post.side_effect = [
+            FakeResponse(frames=[sse(abandoned)]),
+            FakeResponse(frames=[sse(delta("final")), sse(completed(2, 1))]),
+        ]
+        out = RequestOutput(perf_mode=True)
+        model = make_model(stream=True, retry=2, generation_kwargs={"response_anomaly_enabled": True})
+        await model.generate("hi", 30, out, session=session)
+        self.assertEqual(session.post.call_count, 2)
+        self.assertTrue(out.success)
+        self.assertEqual((out.content, out.error_info), ("final", ""))
+        self.assertEqual((out.input_tokens, out.output_tokens), (2, 1))
+        self.assertEqual(len(out.time_points), 2)
+        self.assertNotIn("response_anomaly_payload", out.extra_details_data)
+
+    async def test_generate_reports_truncation_after_last_attempt(self):
+        session = stream_session([])
+        out = RequestOutput()
+        await make_model(stream=True, retry=2).generate("hi", 30, out, session=session)
+        self.assertEqual(len(session.calls), 2)
+        self.assertFalse(out.success)
+        self.assertIn("closed before a terminal event", out.error_info)
+
+    async def test_generate_does_not_retry_explicit_stream_errors(self):
+        for event_type in ("response.failed", "error"):
+            with self.subTest(event_type=event_type):
+                session = stream_session([sse({"type": event_type})])
+                out = RequestOutput()
+                await make_model(stream=True, retry=2).generate("hi", 30, out, session=session)
+                self.assertEqual(len(session.calls), 1)
+                self.assertFalse(out.success)
+                self.assertIn(event_type, out.error_info)
+
     async def test_generate_text_end_to_end_with_session(self):
         usage = {"input_tokens": 3, "output_tokens": 2}
         body = json.dumps(non_stream_response("final", usage=usage))
@@ -692,7 +756,7 @@ class TestVLLMResponsesAPIGenerate(unittest.IsolatedAsyncioTestCase):
         await make_model(retry=2).generate("hi", 30, out, session=session)
         self.assertFalse(out.success)
         self.assertEqual(len(session.calls), 1)
-        self.assertEqual(out.error_info, "Internal Server Error")
+        self.assertEqual(out.error_info, "HTTP 500 Internal Server Error")
 
     async def test_generate_retries_on_transport_error(self):
         """Exceptions (unlike HTTP status failures) propagate to the base class and are retried."""
