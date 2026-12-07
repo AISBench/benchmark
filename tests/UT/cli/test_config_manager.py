@@ -5,6 +5,8 @@ from unittest import mock
 import tempfile
 import shutil
 
+from mmengine.config import Config
+
 from ais_bench.benchmark.cli.config_manager import (
     CustomConfigChecker,
     ConfigManager,
@@ -248,6 +250,37 @@ class TestConfigManager(unittest.TestCase):
         with self.assertRaises(AISBenchConfigError) as cm:
             config_manager._get_config_from_arg()
         self.assertEqual(cm.exception.error_code_str, TMAN_CODES.INVAILD_SYNTAX_IN_CFG_CONTENT.full_code)
+
+    @mock.patch('ais_bench.benchmark.cli.config_manager.Config.merge_from_dict')
+    @mock.patch('ais_bench.benchmark.cli.config_manager.CustomConfigChecker')
+    @mock.patch('ais_bench.benchmark.cli.config_manager.try_fill_in_custom_cfgs',
+                side_effect=lambda config: config)
+    def test_get_config_from_arg_drops_module_leaked_by_lazy_import(
+            self, mock_fill_in, mock_checker, mock_merge_from_dict):
+        """惰性导入泄漏的 `import copy` 不应留在配置中，否则 dump 后无法重新解析"""
+        config_path = os.path.join(self.args.config_dir, 'lazy_import_copy.py')
+        with open(config_path, 'w', encoding='utf-8') as f:
+            f.write(
+                'import copy\n'
+                'from ais_bench.benchmark.models import VLLMCustomAPI\n'
+                "models = [{'abbr': 'm'}]\n"
+                "datasets = [{'abbr': 'd'}]\n"
+            )
+        self.args.config = config_path
+
+        config_manager = ConfigManager(self.args)
+        config = config_manager._get_config_from_arg()
+
+        self.assertNotIn('copy', config)
+        self.assertEqual(config['models'], [{'abbr': 'm'}])
+
+        # 端到端断言：dump 后必须能重新解析。无修复时 module repr
+        # （如 copy = <module 'copy' ...>）会写入生成配置，重载必然语法报错。
+        dumped_path = os.path.join(self.temp_dir, 'lazy_import_copy_dumped.py')
+        config.dump(dumped_path)
+        reloaded = Config.fromfile(dumped_path, format_python_code=False)
+        self.assertEqual(reloaded['models'], [{'abbr': 'm'}])
+        self.assertNotIn('copy', reloaded)
 
     @mock.patch('ais_bench.benchmark.cli.config_manager.ConfigManager._load_models_config')
     @mock.patch('ais_bench.benchmark.cli.config_manager.ConfigManager._load_datasets_config')
