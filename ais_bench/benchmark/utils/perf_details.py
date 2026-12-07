@@ -8,7 +8,7 @@ numbers and units rendered in reports stay unchanged.
 import numpy as np
 
 
-def derive_request_metrics(time_points, output_tokens) -> dict:
+def derive_request_metrics(time_points, output_tokens, *, stream_end_time=None) -> dict:
     """Derive latency/TTFT/TPOT/ITL from a request's time points (seconds).
 
     - latency: total request duration
@@ -18,7 +18,19 @@ def derive_request_metrics(time_points, output_tokens) -> dict:
 
     The input dtype is not coerced, so integer time points keep their original
     numeric type just like the callers did before.
+
+    With a separate stream end time, the remaining points after the start are
+    text chunk arrivals. They reveal TTFT but cannot establish token timing
+    within a chunk, even when the service reports a total output token count.
     """
+    if stream_end_time is not None:
+        return {
+            "latency": stream_end_time - time_points[0],
+            "ttft": time_points[1] - time_points[0] if len(time_points) > 1 else None,
+            "tpot": None,
+            "itl": np.array([]),
+        }
+
     latency = time_points[-1] - time_points[0]
     ttft = time_points[1] - time_points[0]
     tpot = None

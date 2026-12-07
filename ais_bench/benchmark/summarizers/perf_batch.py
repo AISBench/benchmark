@@ -960,26 +960,24 @@ def _load_detail_rows(perf_dir: Path, dataset_abbr: str,
             time_points = record.get("time_points")
             if isinstance(time_points, dict) and "__db_ref__" in time_points:
                 time_points = numpy_data.get(time_points["__db_ref__"])
-            if time_points is None:
-                rows.append({"success": False, "latency": None, "ttft": None,
-                             "tpot": None, "itl": None, "input_len": input_tokens,
-                             "output_len": None})
-                continue
-            time_points = np.asarray(time_points, dtype=float).ravel()
-            if time_points.size < 2:
+            time_points = np.asarray([] if time_points is None else time_points, dtype=float).ravel()
+            stream_end_time = (record.get("extra_perf_data") or {}).get("stream_end_time")
+            min_points = 1 if stream_end_time is not None else 2
+            if time_points.size < min_points:
                 rows.append({"success": False, "latency": None, "ttft": None,
                              "tpot": None, "itl": None, "input_len": input_tokens,
                              "output_len": None})
                 continue
             output_tokens = record.get("output_tokens")
-            derived = derive_request_metrics(time_points, output_tokens)
+            derived = derive_request_metrics(time_points, output_tokens, stream_end_time=stream_end_time)
             # 公共函数统一返回秒，此处按报告口径换算为毫秒
             latency = float(derived["latency"]) * 1000
             ttft = None
             tpot = None
             itl = None
             if ttft_valid:
-                ttft = float(derived["ttft"]) * 1000
+                if derived["ttft"] is not None:
+                    ttft = float(derived["ttft"]) * 1000
                 if derived["tpot"] is not None:
                     tpot = float(derived["tpot"]) * 1000
                 # 平均 ITL：首个 token 之后相邻 token 的间隔均值（与 EvalScope 的 avg inter-token latency 同口径）

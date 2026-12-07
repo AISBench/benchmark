@@ -136,6 +136,7 @@ class Output:
         This method is called by the model to clear the time points.
         """
         self.time_points = []
+        self.extra_perf_data.pop("stream_end_time", None)
 
 
 class RequestOutput(Output):
@@ -160,7 +161,11 @@ class RequestOutput(Output):
             result = clean_result(self.to_dict())
             return result
 
-        if self.time_points.size <= 1:
+        # A textless Responses stream has a start and a separate terminal
+        # timestamp, but no token timestamps.
+        if self.time_points.size == 0 or (
+            self.time_points.size == 1 and self.extra_perf_data.get("stream_end_time") is None
+        ):
             self.success = False
             self.error_info = "chunk size is less than 2"
         result = clean_result(self.to_dict())

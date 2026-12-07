@@ -503,6 +503,34 @@ class TestDerivedMetrics(unittest.TestCase):
         self.assertIsNone(rows[1]["tpot"])
         self.assertIsNone(rows[1]["itl"])
 
+    def test_responses_detail_rows_separate_terminal_time_from_text_chunks(self):
+        with TemporaryDirectory() as tmp:
+            perf_dir = Path(tmp)
+            # The same terminal event follows zero, one, or two text chunks.
+            cases = [([10.0], 0), ([10.0, 10.2], 4), ([10.0, 10.2, 10.5], 4)]
+            records = [
+                {"db_name": "d", "success": True, "time_points": points,
+                 "extra_perf_data": {"stream_end_time": 10.7}, "output_tokens": tokens}
+                for points, tokens in cases
+            ]
+            (perf_dir / "synthetic_details.jsonl").write_text(
+                "\n".join(json.dumps(record) for record in records), encoding="utf-8"
+            )
+            rows = perf_batch._load_detail_rows(perf_dir, "synthetic", ttft_valid=True)
+
+        self.assertEqual(len(rows), len(cases))
+        for row, (points, tokens) in zip(rows, cases):
+            with self.subTest(points=points):
+                self.assertTrue(row["success"])
+                self.assertAlmostEqual(row["latency"], 700.0)
+                if len(points) == 1:
+                    self.assertIsNone(row["ttft"])
+                else:
+                    self.assertAlmostEqual(row["ttft"], 200.0)
+                self.assertIsNone(row["tpot"])
+                self.assertIsNone(row["itl"])
+                self.assertEqual(row["output_len"], tokens)
+
     def test_detail_rows_skip_ttft_when_invalid(self):
         """非流式（ttft_valid=false）不推导 TTFT/TPOT/ITL，避免两时间点退化"""
         with TemporaryDirectory() as tmp:

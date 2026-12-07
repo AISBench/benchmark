@@ -1,4 +1,5 @@
 import json
+import time
 import urllib
 from typing import Dict, Optional, Union
 
@@ -204,8 +205,7 @@ class VLLMResponsesAPI(BaseAPIModel):
         Returns True only for ``response.output_text.delta`` events carrying
         text. ``stream_infer`` records a time point for those events, so TTFT is
         measured on real text rather than on the first SSE event, which is
-        always ``response.created``; a terminal event without any text delta
-        gets a time point of its own so latency stays derivable.
+        always ``response.created``. The terminal frame is timed separately.
         """
         event_type = json_content.get("type", "")
         response = json_content.get("response") or {}
@@ -280,12 +280,9 @@ class VLLMResponsesAPI(BaseAPIModel):
 
         Differences from ``BaseAPIModel.stream_infer`` (Chat Completions):
 
-        1. Time points are recorded on ``response.output_text.delta`` events
-           and, only when no text delta arrives, on the terminal event, so TTFT
-           reflects the first *text* token rather than the first SSE event
-           (always ``response.created``) and latency ends at the last text delta
-           rather than including the text-less control tail up to the terminal
-           event.
+        1. After the request start, each time point marks the arrival of a
+           non-empty text delta, which may contain multiple tokens. The terminal
+           frame has a separate timestamp for end-to-end latency measurement.
         2. The stream ends on a terminal event (see ``TERMINAL_EVENTS``)
            instead of ``data: [DONE]``, and it must be received for the request
            to succeed; ``response.failed`` / ``error`` are failures.
@@ -298,9 +295,9 @@ class VLLMResponsesAPI(BaseAPIModel):
         output.input_tokens = 0
         output.output_tokens = 0
         output.extra_details_data.pop("response_anomaly_payload", None)
+        await output.clear_time_points()
         await output.record_time_point()
         terminal_event = None
-        recorded_text_point = False
         async with self.session.post(url=self.url, json=request_body, headers=self.headers) as response:
             if response.status != 200:
                 output.error_info = await self._http_error_info(response)
@@ -330,16 +327,9 @@ class VLLMResponsesAPI(BaseAPIModel):
                 event_type = data.get("type")
                 if is_text:
                     await output.record_time_point()
-                    recorded_text_point = True
                 if event_type in TERMINAL_EVENTS:
-                    if not recorded_text_point:
-                        # A terminal event without any text delta (e.g. an
-                        # empty completion) still needs a second time point so
-                        # latency stays derivable and ``time_points.size <= 1``
-                        # is avoided. When text points exist, adding the
-                        # terminal control frame here would otherwise pollute
-                        # the ITL samples with the text-less tail.
-                        await output.record_time_point()
+                    if output.perf_mode:
+                        output.extra_perf_data["stream_end_time"] = time.perf_counter()
                     terminal_event = event_type
                     break
         if terminal_event is None:

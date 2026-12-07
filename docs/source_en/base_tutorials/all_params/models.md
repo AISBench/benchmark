@@ -102,7 +102,8 @@ The description of configurable parameters for the service-oriented inference ba
 - `vllm_api_responses` and `vllm_api_responses_stream` use the OpenAI Responses API (`v1/responses`). The request maps `max_out_len` to `max_output_tokens`. Input and output token counts come from `usage`, with tokenization as a fallback when usage is missing.
   - A non-streaming response succeeds only when its status is `completed` or `incomplete` and it has no error. Reaching `max_output_tokens` is one example of an `incomplete` response.
   - A stream succeeds on `response.completed` or `response.incomplete`. An explicit `response.failed` or `error` event ends the request immediately. If the stream closes without a terminal event, AISBench retries up to the configured attempt limit (`retry`).
-  - TTFT is measured at the first nonempty `response.output_text.delta`. Latency ends at the last text delta, or at the terminal event for a response without text.
+  - End-to-end latency and the throughput window include the time up to the terminal event. TTFT is measured at the first nonempty `response.output_text.delta`. A successful stream with no text still counts toward latency and throughput and has no TTFT sample.
+  - A text delta can contain several tokens, and the stream does not expose individual token timestamps. TPOT and ITL are unavailable for these streams. Output token throughput still uses the output token count.
 - When response anomaly detection (`--response-anomaly`) is enabled, the service must return token ids and top-k logprobs; AISBench automatically adds `logprobs=True` and a fixed `top_logprobs=20` to the inference requests, and Cases whose responses lack these fields are marked as `skipped` in the detection results. See [Response Anomaly Detection](../../advanced_tutorials/response_anomaly_detection.md) for details.
 
 

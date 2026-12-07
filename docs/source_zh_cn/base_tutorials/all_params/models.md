@@ -97,7 +97,8 @@ models = [ # 相当于自定义配置文件中通过 `from ais_bench.benchmark.c
 - `vllm_api_responses` 和 `vllm_api_responses_stream` 使用 OpenAI Responses API（`v1/responses`）。请求将 `max_out_len` 映射为 `max_output_tokens`。输入和输出 token 数取自响应的 `usage`，缺失时由汇总器分词计算。
   - 非流式响应仅在状态为 `completed` 或 `incomplete` 且无错误时记为成功。达到 `max_output_tokens` 属于 `incomplete` 的一种情况。
   - 流式响应收到 `response.completed` 或 `response.incomplete` 时记为成功。收到 `response.failed` 或 `error` 时直接记为失败。若流在终止事件前关闭，AISBench 会重试，总尝试次数由 `retry` 控制。
-  - TTFT 取首个非空 `response.output_text.delta` 的到达时间。时延统计截至最后一个文本增量，无文本时使用终止事件的到达时间。
+  - 端到端时延和吞吐量的统计时间窗均截至终止事件。TTFT 从请求开始计时，到首个非空 `response.output_text.delta` 到达为止。无文本的成功请求仍计入时延和吞吐统计，TTFT 缺失。
+  - 一个文本增量可能包含多个 token，流中没有逐 token 时间戳，因此 TPOT 和 ITL 标为不可用。输出 token 吞吐量仍按输出 token 数计算。
 
 ### Multi-LoRA 路由
 

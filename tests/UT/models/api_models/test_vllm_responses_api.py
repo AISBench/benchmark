@@ -564,17 +564,20 @@ class TestVLLMResponsesAPIStreamInfer(unittest.IsolatedAsyncioTestCase):
 
     async def test_time_points_single_token_has_no_itl_tail(self):
         """A one-token stream keeps exactly [start, first-token]: no extra ITL sample."""
-        _, out = await self.run_stream([sse(delta("x")), sse(completed(1, 1))], perf_mode=True)
+        with patch("time.perf_counter", side_effect=[0.0, 0.2, 0.7]):
+            _, out = await self.run_stream([sse(delta("x")), sse(completed(1, 1))], perf_mode=True)
         self.assertTrue(out.success)
-        self.assertEqual(len(out.time_points), 2)
+        self.assertEqual(out.time_points, [0.0, 0.2])
+        self.assertEqual(out.extra_perf_data["stream_end_time"], 0.7)
 
-    async def test_time_points_textless_completion_keeps_terminal_point(self):
-        """A terminal event with no text delta still records a second point."""
-        _, out = await self.run_stream([sse(completed(5, 0))], perf_mode=True)
-        self.assertTrue(out.success)
-        self.assertEqual(out.content, "")
-        # [start, terminal] -> latency derivable, ``time_points.size <= 1`` avoided.
-        self.assertEqual(len(out.time_points), 2)
+    async def test_time_points_textless_completion(self):
+        with patch("time.perf_counter", side_effect=[0.0, 0.7]):
+            _, out = await self.run_stream([sse(completed(5, 0))], perf_mode=True)
+        metrics = out.get_metrics()
+        self.assertTrue(metrics["success"])
+        self.assertEqual(metrics["prediction"], "")
+        self.assertEqual(metrics["time_points"].tolist(), [0.0])
+        self.assertEqual(metrics["extra_perf_data"]["stream_end_time"], 0.7)
 
     async def test_output_state_reset_on_stream_infer(self):
         """A retry re-enters the same ``output``: a fresh attempt starts from empty state."""

@@ -7,6 +7,7 @@ from unittest.mock import patch, MagicMock, mock_open, call
 import multiprocessing
 import numpy as np
 
+from ais_bench.benchmark.calculators.default_perf_metric_calculator import DefaultPerfMetricCalculator
 from ais_bench.benchmark.summarizers.default_perf import (
     DefaultPerfSummarizer,
     model_abbr_from_cfg_used_in_summarizer
@@ -154,6 +155,38 @@ class TestDefaultPerfSummarizer(unittest.TestCase):
         self.assertEqual(result["latency"], 3)
         self.assertEqual(result["ttft"], 1)
         mock_conn.close.assert_called_once()
+
+    @patch("ais_bench.benchmark.summarizers.default_perf.init_db")
+    @patch("ais_bench.benchmark.summarizers.default_perf.load_all_numpy_from_db", return_value={})
+    @patch("ais_bench.benchmark.summarizers.default_perf.AISTokenizer")
+    def test_responses_report_uses_terminal_time_and_observed_text(self, tokenizer, load_numpy, init_db):
+        rows = []
+        for points, end, prediction, tokens in [([1, 2, 3], 8, "several tokens", 6), ([3], 10, "", 0)]:
+            rows.append({
+                "id": len(rows), "success": True, "input": "hi", "input_tokens": 4,
+                "prediction": prediction, "output_tokens": tokens, "time_points": points,
+                "extra_perf_data": {"stream_end_time": end}, "db_name": "test_db",
+            })
+
+        details = []
+        summarizer = DefaultPerfSummarizer(self.config, self.calculator_cfg)
+        summarizer._calc_perf_data(details, self.model_cfg, "/tmp/db", rows)
+        tokenizer.return_value.encode.assert_not_called()
+        self.assertEqual([row["end_time"] for row in details], [8, 10])
+        self.assertEqual([row["latency"] for row in details], [7, 7])
+        self.assertEqual([row["ttft"] for row in details], [1, None])
+        self.assertEqual([row["output_tokens"] for row in details], [6, 0])
+
+        calculator = DefaultPerfMetricCalculator(stats_list=["Average"])
+        calculator._init_datas({key: [row[key] for row in details] for key in details[0]}, max_concurrency=2)
+        calculator.calculate()
+        self.assertEqual(calculator.common_metrics["Benchmark Duration"]["total"], "9000 ms")
+        self.assertEqual(calculator.common_metrics["Success Requests"]["total"], 2)
+        self.assertEqual(calculator.common_metrics["Output Token Throughput"]["total"], "0.6667 token/s")
+        self.assertEqual(calculator.metrics["TTFT"]["total"], {"Average": "1000.0 ms", "N": 1})
+        self.assertEqual(calculator.metrics["PrefillTokenThroughput"]["total"]["N"], 1)
+        self.assertNotIn("TPOT", calculator.metrics)
+        self.assertNotIn("ITL", calculator.metrics)
 
     @patch('ais_bench.benchmark.summarizers.default_perf.build_model_from_cfg')
     @patch('ais_bench.benchmark.summarizers.default_perf.AISTokenizer')

@@ -140,8 +140,6 @@ class DefaultPerfSummarizer:
                 pre_key: Previous key
                 detail_data: Detail data to process
             """
-            if not detail_data:
-                return
             if isinstance(detail_data, dict):
                 # __db_ref__ marks ndarray data
                 if "__db_ref__" in detail_data:
@@ -176,8 +174,9 @@ class DefaultPerfSummarizer:
             perf_data.pop("db_name")
 
             perf_data["start_time"] = time_points[0]
-            perf_data["end_time"] = time_points[-1]
-            derived = derive_request_metrics(time_points, perf_data["output_tokens"])
+            stream_end = (perf_data.get("extra_perf_data") or {}).get("stream_end_time")
+            perf_data["end_time"] = stream_end if stream_end is not None else time_points[-1]
+            derived = derive_request_metrics(time_points, perf_data["output_tokens"], stream_end_time=stream_end)
             perf_data["latency"] = derived["latency"]
             # Non-streaming: TTFT/TPOT are meaningless — set to 0 so the
             # calculator removes them, and Prefill Token Throughput is skipped.
@@ -186,10 +185,10 @@ class DefaultPerfSummarizer:
                 perf_data["tpot"] = 0
             else:
                 perf_data["ttft"] = derived["ttft"]
-                perf_data["tpot"] = (
-                    derived["tpot"] if derived["tpot"] is not None else 0
-                )
-            perf_data["itl"] = derived["itl"] if len(time_points) > 2 else []
+                perf_data["tpot"] = derived["tpot"]
+                if stream_end is None and derived["tpot"] is None:
+                    perf_data["tpot"] = 0
+            perf_data["itl"] = derived["itl"] if derived["itl"].size else []
             perf_data["generate_tokens_speed"] = (
                 perf_data["output_tokens"] / perf_data["latency"]
             )
@@ -465,6 +464,8 @@ class DefaultPerfSummarizer:
                     model_abbr,
                     f"{dataset_abbr}_plot.html",
                 )
+                extras = details_perf_datas.get("extra_perf_data")
+                terminal_timed = [(extra or {}).get("stream_end_time") is not None for extra in extras] if extras else None
                 has_plot = plot_sorted_request_timelines(
                     np.array(details_perf_datas["start_time"]),
                     np.array(details_perf_datas["end_time"]),
@@ -475,6 +476,7 @@ class DefaultPerfSummarizer:
                     ),
                     output_file=plot_file_path,
                     unit="s",
+                    terminal_timed=terminal_timed,
                 )
                 if has_plot:
                     self.logger.info(
