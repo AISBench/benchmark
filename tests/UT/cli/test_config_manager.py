@@ -12,6 +12,7 @@ from ais_bench.benchmark.cli.config_manager import (
     CustomConfigChecker,
     ConfigManager,
 )
+from ais_bench.benchmark.cli.utils import drop_non_config_objects
 from ais_bench.benchmark.cli.sweep import (
     expand_sweep_combinations,
     validate_pairing,
@@ -252,13 +253,30 @@ class TestConfigManager(unittest.TestCase):
             config_manager._get_config_from_arg()
         self.assertEqual(cm.exception.error_code_str, TMAN_CODES.INVAILD_SYNTAX_IN_CFG_CONTENT.full_code)
 
+    def test_drop_non_config_objects_removes_module_and_function(self):
+        """配置顶层的模块/函数对象应被剔除，普通配置项保持不变"""
+
+        def _leaked_function():
+            pass
+
+        config = {
+            'copy': types,
+            'leaked_func': _leaked_function,
+            'models': [{'abbr': 'm'}],
+        }
+
+        result = drop_non_config_objects(config)
+
+        self.assertIs(result, config)
+        self.assertEqual(config, {'models': [{'abbr': 'm'}]})
+
     @mock.patch('ais_bench.benchmark.cli.config_manager.Config.merge_from_dict')
     @mock.patch('ais_bench.benchmark.cli.config_manager.CustomConfigChecker')
     @mock.patch('ais_bench.benchmark.cli.config_manager.try_fill_in_custom_cfgs',
                 side_effect=lambda config: config)
     def test_get_config_from_arg_drops_module_leaked_by_lazy_import(
             self, mock_fill_in, mock_checker, mock_merge_from_dict):
-        """惰性导入泄漏的 `import copy` 不应留在配置中，否则 dump 后无法重新解析"""
+        """惰性导入泄漏的 `import copy` 不应写入 dump 结果，否则 dump 后无法重新解析"""
         config_path = os.path.join(self.args.config_dir, 'lazy_import_copy.py')
         with open(config_path, 'w', encoding='utf-8') as f:
             f.write(
@@ -272,21 +290,17 @@ class TestConfigManager(unittest.TestCase):
         config_manager = ConfigManager(self.args)
         config = config_manager._get_config_from_arg()
 
-        # mmengine-lite 在部分环境（标准库不在 /usr/lib/python 或 venv 根下）会把
-        # `import copy` 改写为 LazyObject 并登记 imported_names（可访问、dump 时排
-        # 除，属设计行为），不能断言 'copy' 键不存在；环境无关的回归断言是顶层
-        # 不残留真实模块/函数对象，且 dump 后能成功重载。
-        leaked = [
-            key for key, value in dict(config._cfg_dict).items()
-            if isinstance(value, (types.ModuleType, types.FunctionType))
-        ]
-        self.assertEqual(leaked, [])
         self.assertEqual(config['models'], [{'abbr': 'm'}])
 
-        # 端到端断言：dump 后必须能重新解析。无修复时 module repr
-        # （如 copy = <module 'copy' ...>）会写入生成配置，重载必然语法报错。
+        # 端到端断言：泄漏是否发生取决于 mmengine 是否把 `import copy` 判定为内置
+        # 模块（取决于解释器安装路径），因此不能断言配置里没有 'copy' 键；用户可见
+        # 的失败模式是 module/function 的 repr 被写进 dump 结果导致重载失败。
         dumped_path = os.path.join(self.temp_dir, 'lazy_import_copy_dumped.py')
         config.dump(dumped_path)
+        with open(dumped_path, encoding='utf-8') as f:
+            dumped_text = f.read()
+        self.assertNotIn('<module', dumped_text)
+        self.assertNotIn('<function', dumped_text)
         reloaded = Config.fromfile(dumped_path, format_python_code=False)
         self.assertEqual(reloaded['models'], [{'abbr': 'm'}])
         self.assertNotIn('copy', reloaded)
