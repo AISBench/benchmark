@@ -156,11 +156,11 @@ datasets = [
 - `request_count` (str or int): 最终数据集生成request_count条case，数量不足则循环填充，数量超过则截取前request_count条，不设置默认原始数据集的长度。
 - `sampling_mode` (str): 采样数据集的模式，可选值为 `shuffle`、`random`、`default`.
 - `output_config` : 控制每条请求中模型输出等相关选项。
-- `method` (str): 数据分布的类型，可选值为 `uniform`(均匀分布)、`percentage`（百分比分布）。
-- `params` (str): 数据分布设置的参数。
-- `min_value` (str or int): 生成数据最小长度，当method: uniform有效。
-- `max_value` (str or int): 生成数据最大长度，当method: uniform有效。
-- `percentage_distribute` (list): 生成输出长度的百分比分布，当method: percentage有效，格式为二维数组，其中第一个元素表示输出长度，第二个元素表示百分比。
+  - `method` (str): 数据分布的类型，可选值为 `uniform`(均匀分布)、`percentage`（百分比分布）。
+  - `params` (str): 数据分布设置的参数。
+    - `min_value` (str or int): 生成数据最小长度，当method: uniform有效。
+    - `max_value` (str or int): 生成数据最大长度，当method: uniform有效。
+    - `percentage_distribute` (list): 生成输出长度的百分比分布，当method: percentage有效，格式为二维数组，其中第一个元素表示输出长度，第二个元素表示百分比。
 
 #### 配置示例
 
