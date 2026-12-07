@@ -58,24 +58,21 @@ class OpenAIChatAPI(BaseAPI):
         })
 
     def stream_request_body(self, output_list, output_length=1):
-        for i, tokens in enumerate(output_list):
-            if i == 0:
-                time.sleep(self.ttft)
-            else:
-                time.sleep(self.tpot * len(tokens))
+        yield from self._stream_events(
+            output_list,
+            lambda chunk: self._stream_payload(chunk, output_length),
+            time.sleep,
+            done=True,
+        )
 
-            response = {
-                "choices": [
-                    {
-                        "delta":{"content": tokens}
-                    }
-                ]
-            }
-            if i == len(output_list) - 1:
-                response["usage"] = {}
-                response["usage"]["completion_tokens"] = output_length
-            # 以SSE 格式发送响应
-            s = f"data: {response}\n\n"
-            s = s.replace("\'", "\"")
-            yield s
-        yield "data: [DONE]"
+    def _stream_payload(self, chunk, output_length):
+        response = {
+            "choices": [
+                {
+                    "delta": {"content": chunk.text}
+                }
+            ]
+        }
+        if chunk.is_last:
+            response["usage"] = {"completion_tokens": output_length}
+        return response

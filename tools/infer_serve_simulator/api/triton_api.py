@@ -31,22 +31,19 @@ class TritonAPI(BaseAPI):
         })
 
     def stream_request_body(self, output_list):
-        total_out_len = 0
-        for i, tokens in enumerate(output_list):
-            total_out_len += len(tokens)
-            if i == 0:
-                time.sleep(self.ttft)
-            else:
-                time.sleep(self.tpot * len(tokens))
-            response = {
-                "text_output": tokens,
-                "details":{
-                    "generated_tokens": total_out_len,
-                    "batch_size": 2,
-                    "queue_wait_time": 2
-                }
+        yield from self._stream_events(
+            output_list,
+            self._stream_payload,
+            time.sleep,
+            count_characters=True,
+        )
+
+    def _stream_payload(self, chunk):
+        return {
+            "text_output": chunk.text,
+            "details": {
+                "generated_tokens": chunk.generated_characters,
+                "batch_size": 2,
+                "queue_wait_time": 2
             }
-            # 以SSE 格式发送响应
-            s = f"data: {response}\n\n"
-            s = s.replace("\'", "\"")
-            yield s
+        }
