@@ -161,7 +161,7 @@ The `.meta.json` file is placed in the same directory as the dataset, named in t
 - `sampling_mode` (str): Dataset sampling mode. Optional values: `shuffle` (shuffle and sample), `random` (random sample), `default` (no sampling).
 - `output_config`: Controls model output settings for each request.
   - `method` (str): Type of data distribution. Optional values: `uniform` (uniform distribution), `percentage` (percentage distribution).
-  - `params` (str): Parameters for data distribution settings.
+  - `params` (object): Parameters for data distribution settings.
     - `min_value` (str/int): Minimum length of generated data (valid only if `method: uniform`).
     - `max_value` (str/int): Maximum length of generated data (valid only if `method: uniform`).
     - `percentage_distribute` (list): Percentage distribution of output lengths (valid only if `method: percentage`). Format: 2D array, where the first element is the output length and the second is the percentage.
