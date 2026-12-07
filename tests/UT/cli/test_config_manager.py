@@ -1,5 +1,6 @@
 import os
 import json
+import types
 import unittest
 from unittest import mock
 import tempfile
@@ -271,7 +272,15 @@ class TestConfigManager(unittest.TestCase):
         config_manager = ConfigManager(self.args)
         config = config_manager._get_config_from_arg()
 
-        self.assertNotIn('copy', config)
+        # mmengine-lite 在部分环境（标准库不在 /usr/lib/python 或 venv 根下）会把
+        # `import copy` 改写为 LazyObject 并登记 imported_names（可访问、dump 时排
+        # 除，属设计行为），不能断言 'copy' 键不存在；环境无关的回归断言是顶层
+        # 不残留真实模块/函数对象，且 dump 后能成功重载。
+        leaked = [
+            key for key, value in dict(config._cfg_dict).items()
+            if isinstance(value, (types.ModuleType, types.FunctionType))
+        ]
+        self.assertEqual(leaked, [])
         self.assertEqual(config['models'], [{'abbr': 'm'}])
 
         # 端到端断言：dump 后必须能重新解析。无修复时 module repr
