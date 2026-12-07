@@ -44,6 +44,13 @@ class BaseAPI(ABC):
     def stream_request_body(self, output_list):
         pass
 
+    def _request_output(self, req_data, *, nested=False):
+        """Read the protocol's parameter location without merging other fields."""
+        parameters = req_data.get("parameters", {}) if nested else req_data
+        length_key = "max_new_tokens" if nested else "max_tokens"
+        max_tokens = parameters.get(length_key, 1)
+        return self.gen_output_list(max_tokens, parameters.get("ignore_eos", False))
+
     def gen_output_list(self, max_tokens, ignore_eos=False):
         if ignore_eos:
             min_tokens = max_tokens

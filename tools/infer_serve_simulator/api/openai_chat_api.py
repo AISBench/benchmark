@@ -9,16 +9,14 @@ class OpenAIChatAPI(BaseAPI):
     def generate_text(self, req_data):
         # 非流式场景的处理
         is_function_call = "tools" in req_data
-        max_tokens = req_data.get("max_tokens", 1)
-        output_list, output_length = self.gen_output_list(max_tokens, req_data.get("ignore_eos", False))
+        output_list, output_length = self._request_output(req_data)
         if is_function_call:
             return self.function_call_text_request_body("".join(output_list))
         return self.text_request_body("".join(output_list), output_length)
 
     def generate_stream(self, req_data):
         # 流式场景的处理
-        max_tokens = req_data.get("max_tokens", 1)
-        output_list, output_length = self.gen_output_list(max_tokens, req_data.get("ignore_eos", False))
+        output_list, output_length = self._request_output(req_data)
         return Response(self.stream_request_body(output_list, output_length), mimetype='text/event-stream')
 
     def text_request_body(self, content, output_length=1):

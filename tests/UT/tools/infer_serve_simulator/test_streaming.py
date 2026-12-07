@@ -129,19 +129,45 @@ def test_stream_is_lazy_and_can_be_closed_early(simulator, protocol, class_name,
 
 @pytest.mark.parametrize('protocol,class_name,_', PROTOCOLS)
 @pytest.mark.parametrize('explicit', [False, True])
-def test_generate_stream_preserves_request_mapping(simulator, monkeypatch, protocol, class_name, _, explicit):
+@pytest.mark.parametrize('method', ['generate_stream', 'generate_text'])
+def test_request_mapping(simulator, monkeypatch, protocol, class_name, _, explicit, method):
+    from flask import Flask
+
     api = getattr(simulator.api, class_name)()
     output = Mock(return_value=(['A ', 'BC '], 7))
     monkeypatch.setattr(api, 'gen_output_list', output)
     params = {'max_tokens' if protocol in ('openai', 'chat') else 'max_new_tokens': 11,
               'ignore_eos': True}
     request = params if protocol in ('openai', 'chat') else {'parameters': params}
-    response = api.generate_stream(request if explicit else {})
+    with Flask(__name__).app_context():
+        response = getattr(api, method)(request if explicit else {})
     output.assert_called_once_with(11 if explicit else 1, explicit)
-    assert response.mimetype == 'text/event-stream'
-    assert simulator.sleeps == []
-    assert response.get_data(as_text=True) == ''.join(_expected_frames(protocol, ['A ', 'BC '], 7))
-    assert simulator.sleeps == [api.ttft, api.tpot * 3]
+    if method == 'generate_stream':
+        assert response.mimetype == 'text/event-stream'
+        assert simulator.sleeps == []
+        assert response.get_data(as_text=True) == ''.join(_expected_frames(protocol, ['A ', 'BC '], 7))
+        assert simulator.sleeps == [api.ttft, api.tpot * 3]
+    else:
+        assert response.is_json
+        assert simulator.sleeps == [api.e2el]
+
+
+@pytest.mark.parametrize('protocol,class_name,_', PROTOCOLS)
+@pytest.mark.parametrize('method', ['generate_stream', 'generate_text'])
+def test_request_parameter_location_is_not_broadcast(simulator, monkeypatch, protocol, class_name, _, method):
+    from flask import Flask
+
+    api = getattr(simulator.api, class_name)()
+    output = Mock(return_value=(['A '], 1))
+    monkeypatch.setattr(api, 'gen_output_list', output)
+    request = {
+        'max_tokens': 11, 'max_new_tokens': 13, 'ignore_eos': True,
+        'parameters': {'max_tokens': 23, 'max_new_tokens': 29, 'ignore_eos': False},
+    }
+    with Flask(__name__).app_context():
+        getattr(api, method)(request)
+    expected = (11, True) if protocol in ('openai', 'chat') else (29, False)
+    output.assert_called_once_with(*expected)
 
 
 @pytest.mark.parametrize('mtp', [False, True])

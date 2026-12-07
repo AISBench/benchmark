@@ -8,17 +8,13 @@ class MindIEOriginAPI(BaseAPI):
 
     def generate_text(self, req_data):
         # 非流式场景的处理
-        parameters = req_data.get("parameters", {})
-        max_tokens = parameters.get("max_new_tokens", 1)
-        output_list, _ = self.gen_output_list(max_tokens, parameters.get("ignore_eos", False))
+        output_list, _ = self._request_output(req_data, nested=True)
         return self.text_request_body("".join(output_list))
 
 
     def generate_stream(self, req_data):
         # 流式场景的处理
-        parameters = req_data.get("parameters", {})
-        max_tokens = parameters.get("max_new_tokens", 1)
-        output_list, _ = self.gen_output_list(max_tokens, parameters.get("ignore_eos", False))
+        output_list, _ = self._request_output(req_data, nested=True)
         return Response(self.stream_request_body(output_list), mimetype='text/event-stream')
 
 
@@ -51,17 +47,13 @@ class MindIEOriginTokenAPI(MindIEOriginAPI):
 
     def generate_text(self, req_data):
         # 非流式场景的处理
-        parameters = req_data.get("parameters", {})
-        max_tokens = parameters.get("max_new_tokens", 1)
-        output_list, output_length = self.gen_output_list(max_tokens, parameters.get("ignore_eos", False))
+        output_list, output_length = self._request_output(req_data, nested=True)
         return self.text_request_body("".join(output_list), output_length)
 
 
     def generate_stream(self, req_data):
         # 流式场景的处理
-        parameters = req_data.get("parameters", {})
-        max_tokens = parameters.get("max_new_tokens", 1)
-        output_list, output_length = self.gen_output_list(max_tokens, parameters.get("ignore_eos", False))
+        output_list, output_length = self._request_output(req_data, nested=True)
         return Response(self.stream_request_body(output_list, output_length), mimetype='text/event-stream')
 
     def text_request_body(self, content, output_length=1):
