@@ -12,7 +12,6 @@ from ais_bench.benchmark.registry import (
     TASKS,
     TEXT_POSTPROCESSORS,
     Registry,
-    _discovery_warned,
     _plugin_load_cache,
     _submodule_exists,
     build_from_cfg,
