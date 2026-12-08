@@ -381,10 +381,6 @@ class ResponseAnomalyConfigurator:
     @staticmethod
     def _inject_response_anomaly_request_config(model_cfg):
         """Force the service response fields required by anomaly detection."""
-        # ``ConfigDict.setdefault`` returns the plain dict passed in while
-        # storing a converted ConfigDict, so writes to the returned object are
-        # lost. Re-read the key to get the object actually stored in the model
-        # config.
         model_cfg.setdefault('generation_kwargs', {})
         generation_kwargs = model_cfg['generation_kwargs']
         if not isinstance(generation_kwargs, dict):
@@ -403,9 +399,6 @@ class ResponseAnomalyConfigurator:
         """Only chat backends returning token ids + top-k logprobs are allowed."""
         model_type = model_cfg.get('type')
         if isinstance(model_type, str):
-            # Config snapshots dump ``type`` as a fully qualified class path
-            # (e.g. ``...vllm_custom_api_chat.VLLMCustomAPIChat``), so compare
-            # the bare class name.
             model_type_name = model_type.rsplit('.', 1)[-1]
             return model_type_name in RESPONSE_ANOMALY_SUPPORTED_MODEL_NAMES
         if not isinstance(model_type, type):
