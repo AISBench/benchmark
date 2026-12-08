@@ -8,10 +8,13 @@ import time
 from multiprocessing import shared_memory, BoundedSemaphore
 
 from ais_bench.benchmark.openicl.icl_inferencer.icl_base_api_inferencer import (
+    ApiInferencerConfig,
     BaseApiInferencer,
     StatusCounter,
+    BLOCK_INTERVAL,
     DEFAULT_SAVE_EVERY_FACTOR,
 )
+from ais_bench.benchmark.models.api_models.base_api import SharedPrefillLimiter
 from ais_bench.benchmark.utils.config.message_constants import MESSAGE_TYPE_NUM
 from ais_bench.benchmark.utils.logging.exceptions import AISBenchImplementationError, ParameterValueError
 from ais_bench.benchmark.tasks.utils import MESSAGE_INFO
@@ -70,6 +73,71 @@ class TestBaseApiInferencer(unittest.TestCase):
         m_build.return_value = DummyModel()
         inf = ConcreteApiInferencer(model_cfg={}, batch_size=100, save_every=2)
         self.assertEqual(inf.save_every, 10)
+
+    @mock.patch("ais_bench.benchmark.models.api_models.base_api.AsyncPrefillLimiter")
+    @mock.patch("ais_bench.benchmark.openicl.icl_inferencer.icl_base_inferencer.build_model_from_cfg")
+    @mock.patch("ais_bench.benchmark.openicl.icl_inferencer.icl_base_inferencer.model_abbr_from_cfg", return_value="mabbr")
+    def test_prefill_limiter_injection_and_close(self, m_abbr, m_build, m_limiter):
+        model = DummyModel()
+        model.set_prefill_limiter = mock.Mock()
+        m_build.return_value = model
+        inf = ConcreteApiInferencer(model_cfg={})
+        shared_limiter = SharedPrefillLimiter(2)
+        config = ApiInferencerConfig(
+            global_index=inf.global_index,
+            global_lock=inf.global_lock,
+            prefill_limiter=shared_limiter,
+        )
+
+        inf.set_config(config)
+
+        m_limiter.assert_called_once_with(shared_limiter)
+        model.set_prefill_limiter.assert_called_once_with(m_limiter.return_value)
+        inf._close_prefill_limiter()
+        model.set_prefill_limiter.assert_has_calls([
+            mock.call(m_limiter.return_value),
+            mock.call(None),
+        ])
+        m_limiter.return_value.close.assert_called_once()
+        self.assertIsNone(inf.async_prefill_limiter)
+
+        inf._close_prefill_limiter()
+        m_limiter.return_value.close.assert_called_once()
+
+    @mock.patch("ais_bench.benchmark.models.api_models.base_api.AsyncPrefillLimiter")
+    @mock.patch("ais_bench.benchmark.openicl.icl_inferencer.icl_base_inferencer.build_model_from_cfg")
+    @mock.patch("ais_bench.benchmark.openicl.icl_inferencer.icl_base_inferencer.model_abbr_from_cfg", return_value="mabbr")
+    def test_prefill_limiter_close_when_model_unbind_fails(self, m_abbr, m_build, m_limiter):
+        model = DummyModel()
+        model.set_prefill_limiter = mock.Mock(
+            side_effect=[None, RuntimeError("unbind failed")]
+        )
+        m_build.return_value = model
+        inf = ConcreteApiInferencer(model_cfg={})
+        inf.set_config(ApiInferencerConfig(
+            global_index=inf.global_index,
+            global_lock=inf.global_lock,
+            prefill_limiter=SharedPrefillLimiter(1),
+        ))
+
+        with self.assertRaisesRegex(RuntimeError, "unbind failed"):
+            inf._close_prefill_limiter()
+        m_limiter.return_value.close.assert_called_once()
+        self.assertIsNone(inf.async_prefill_limiter)
+
+    @mock.patch("ais_bench.benchmark.openicl.icl_inferencer.icl_base_inferencer.build_model_from_cfg")
+    @mock.patch("ais_bench.benchmark.openicl.icl_inferencer.icl_base_inferencer.model_abbr_from_cfg", return_value="mabbr")
+    def test_prefill_limiter_rejects_unsupported_model(self, m_abbr, m_build):
+        m_build.return_value = DummyModel()
+        inf = ConcreteApiInferencer(model_cfg={})
+        config = ApiInferencerConfig(
+            global_index=inf.global_index,
+            global_lock=inf.global_lock,
+            prefill_limiter=SharedPrefillLimiter(1),
+        )
+
+        with self.assertRaises(AISBenchImplementationError):
+            inf.set_config(config)
 
     @mock.patch("ais_bench.benchmark.openicl.icl_inferencer.icl_base_inferencer.build_model_from_cfg")
     @mock.patch("ais_bench.benchmark.openicl.icl_inferencer.icl_base_inferencer.model_abbr_from_cfg", return_value="mabbr")
@@ -422,7 +490,7 @@ class TestBaseApiInferencer(unittest.TestCase):
         try:
             thread = threading.Thread(
                 target=inf._producer_thread_target,
-                args=(mock.Mock(), mock.Mock(), {}, janus_queue, stop_event),
+                args=(mock.Mock(), {}, janus_queue, stop_event),
                 daemon=True
             )
             thread.start()
@@ -449,7 +517,7 @@ class TestBaseApiInferencer(unittest.TestCase):
         try:
             thread = threading.Thread(
                 target=inf._producer_thread_target,
-                args=(mock.Mock(), mock.Mock(), {}, janus_queue, stop_event),
+                args=(mock.Mock(), {}, janus_queue, stop_event),
                 daemon=True
             )
             thread.start()
@@ -484,7 +552,7 @@ class TestBaseApiInferencer(unittest.TestCase):
         try:
             thread = threading.Thread(
                 target=inf._producer_thread_target,
-                args=(mock.Mock(), mock.Mock(), {}, janus_queue, stop_event),
+                args=(mock.Mock(), {}, janus_queue, stop_event),
                 daemon=True
             )
             thread.start()
@@ -542,15 +610,48 @@ class TestBaseApiInferencer(unittest.TestCase):
         import janus
         m_build.return_value = DummyModel()
         inf = ConcreteApiInferencer(model_cfg={}, batch_size=1)
-
+        inf.do_request = mock.AsyncMock()
         janus_queue = janus.Queue(maxsize=10)
 
         async def run_test():
+            await janus_queue.async_q.put({"id": 1})
             await janus_queue.async_q.put(None)
             await inf._worker_loop(None, janus_queue.async_q)
 
         try:
-            asyncio.run(run_test())
+            with mock.patch(
+                "ais_bench.benchmark.openicl.icl_inferencer.icl_base_api_inferencer.asyncio.sleep",
+                new=mock.AsyncMock(),
+            ) as mock_sleep:
+                asyncio.run(run_test())
+            mock_sleep.assert_awaited_once_with(BLOCK_INTERVAL)
+            inf.do_request.assert_awaited_once()
+        finally:
+            janus_queue.close()
+
+    @mock.patch("ais_bench.benchmark.openicl.icl_inferencer.icl_base_inferencer.build_model_from_cfg")
+    @mock.patch("ais_bench.benchmark.openicl.icl_inferencer.icl_base_inferencer.model_abbr_from_cfg", return_value="mabbr")
+    def test_worker_loop_prefill_skips_fixed_interval(self, m_abbr, m_build):
+        import janus
+        m_build.return_value = DummyModel()
+        inf = ConcreteApiInferencer(model_cfg={}, batch_size=1)
+        inf.async_prefill_limiter = mock.Mock()
+        inf.do_request = mock.AsyncMock()
+        janus_queue = janus.Queue(maxsize=10)
+
+        async def run_test():
+            await janus_queue.async_q.put({"id": 1})
+            await janus_queue.async_q.put(None)
+            await inf._worker_loop(None, janus_queue.async_q)
+
+        try:
+            with mock.patch(
+                "ais_bench.benchmark.openicl.icl_inferencer.icl_base_api_inferencer.asyncio.sleep",
+                new=mock.AsyncMock(),
+            ) as mock_sleep:
+                asyncio.run(run_test())
+            self.assertNotIn(mock.call(BLOCK_INTERVAL), mock_sleep.await_args_list)
+            inf.do_request.assert_awaited_once()
         finally:
             janus_queue.close()
 

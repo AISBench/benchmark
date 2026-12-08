@@ -5,7 +5,11 @@ from unittest.mock import patch, MagicMock
 
 from mmengine.config import ConfigDict
 
-from ais_bench.benchmark.tasks.openicl_api_infer import OpenICLApiInferTask, run_single_inferencer
+from ais_bench.benchmark.tasks.openicl_api_infer import (
+    ApiInferencerConfig,
+    OpenICLApiInferTask,
+    run_single_inferencer,
+)
 from ais_bench.benchmark.tasks.base import TaskStateManager
 from ais_bench.benchmark.utils.logging.error_codes import TINFER_CODES
 from ais_bench.benchmark.utils.logging.exceptions import ParameterValueError
@@ -26,7 +30,13 @@ class TestRunSingleInferencer(unittest.TestCase):
         message_shm_name = "test_message_shm"
         max_concurrency = 10
         indexes = {0: (0, 0, 100)}
-        total_data_num = 1
+        prefill_limiter = MagicMock()
+        config = ApiInferencerConfig(
+            global_index=MagicMock(),
+            global_lock=MagicMock(),
+            total_data_count=1,
+            prefill_limiter=prefill_limiter,
+        )
 
         from multiprocessing import BoundedSemaphore
         token_bucket = BoundedSemaphore(10)
@@ -39,10 +49,11 @@ class TestRunSingleInferencer(unittest.TestCase):
             max_concurrency,
             indexes,
             token_bucket,
-            total_data_num
+            config,
         )
 
         mock_inferencers.build.assert_called_once()
+        mock_inferencer.set_config.assert_called_once_with(config)
         mock_inferencer.inference_with_shm.assert_called_once()
 
 
@@ -313,6 +324,7 @@ class TestOpenICLApiInferTask(unittest.TestCase):
         task = self._create_task()
         task.concurrency = 10
         task.inferencer = mock_inferencer
+        task.prefill_limiter = MagicMock()
 
         from multiprocessing import shared_memory, BoundedSemaphore
         dataset_shm = shared_memory.SharedMemory(create=True, size=100)
@@ -323,6 +335,9 @@ class TestOpenICLApiInferTask(unittest.TestCase):
         try:
             task._run_debug(dataset_shm, message_shm, indexes, token_bucket)
 
+            config = mock_inferencer.set_config.call_args[0][0]
+            self.assertIs(config.prefill_limiter, task.prefill_limiter)
+            self.assertEqual(config.total_data_count, len(indexes))
             mock_inferencer.inference_with_shm.assert_called_once()
         finally:
             dataset_shm.close()
@@ -548,6 +563,7 @@ class TestOpenICLApiInferTask(unittest.TestCase):
         # 设置inferencer，因为_run_multi_process需要使用task.inferencer.use_timestamp
         task.inferencer = MagicMock()
         task.inferencer.use_timestamp = False
+        task.prefill_limiter = MagicMock()
 
         # Mock _get_workers_num 返回有效值，确保 _deliver_concurrency_for_workers 不返回空列表
         with patch.object(task, '_get_workers_num', return_value=3):
@@ -572,7 +588,7 @@ class TestOpenICLApiInferTask(unittest.TestCase):
                 return mock_p
             mock_process_class.side_effect = create_mock_process
 
-            indexes = {0: (0, 0, 100)}
+            indexes = {0: (0, 0, 100), 1: (0, 100, 100)}
             token_bucket = BoundedSemaphore(10)
             message_shms = {}
 
@@ -581,6 +597,18 @@ class TestOpenICLApiInferTask(unittest.TestCase):
 
                 # 验证创建了process
                 self.assertGreater(len(processes), 0)
+                worker_configs = [
+                    call.kwargs["args"][-1]
+                    for call in mock_process_class.call_args_list
+                ]
+                self.assertTrue(all(
+                    config.prefill_limiter is task.prefill_limiter
+                    for config in worker_configs
+                ))
+                self.assertEqual(
+                    sum(config.total_data_count for config in worker_configs),
+                    len(indexes) - 1,
+                )
                 # 验证message_shms被更新
                 self.assertGreater(len(message_shms), 0)
             finally:
@@ -775,6 +803,49 @@ class TestOpenICLApiInferTask(unittest.TestCase):
         has_no_data_log = any("Get no data to infer" in str(call) for call in mock_logger.warning.call_args_list)
         self.assertTrue(has_no_data_log)
 
+    @patch('ais_bench.benchmark.tasks.openicl_api_infer.SharedPrefillLimiter')
+    @patch('ais_bench.benchmark.tasks.openicl_api_infer.asyncio.run')
+    @patch('ais_bench.benchmark.tasks.openicl_api_infer.ICL_INFERENCERS')
+    def test_warm_up_prefill_uses_independent_limiter(
+        self, mock_inferencers, mock_asyncio_run, mock_shared_limiter
+    ):
+        task = self._create_task()
+        task.prefill_concurrency = 4
+        task.prefill_limiter = MagicMock()
+        warm_up_inferencer = MagicMock()
+        mock_inferencers.build.return_value = warm_up_inferencer
+        warmup_limiter = MagicMock()
+        mock_shared_limiter.return_value = warmup_limiter
+        mock_asyncio_run.return_value = {
+            "success": 1,
+            "failed": 0,
+            "failed_reasons": {},
+        }
+
+        task.warm_up([{"data": 1}], MagicMock())
+
+        mock_shared_limiter.assert_called_once_with(4)
+        config = warm_up_inferencer.set_config.call_args[0][0]
+        self.assertIs(config.prefill_limiter, warmup_limiter)
+        self.assertIsNot(config.prefill_limiter, task.prefill_limiter)
+        warm_up_inferencer._close_prefill_limiter.assert_called_once()
+
+    @patch('ais_bench.benchmark.tasks.openicl_api_infer.SharedPrefillLimiter')
+    @patch('ais_bench.benchmark.tasks.openicl_api_infer.ICL_INFERENCERS')
+    def test_warm_up_prefill_closes_limiter_on_early_error(
+        self, mock_inferencers, mock_shared_limiter
+    ):
+        task = self._create_task()
+        task.prefill_concurrency = 4
+        task.prefill_limiter = MagicMock()
+        warm_up_inferencer = MagicMock()
+        warm_up_inferencer.set_config.side_effect = RuntimeError("config failed")
+        mock_inferencers.build.return_value = warm_up_inferencer
+
+        with self.assertRaisesRegex(RuntimeError, "config failed"):
+            task.warm_up([{"data": 1}], MagicMock())
+        warm_up_inferencer._close_prefill_limiter.assert_called_once()
+
     @patch('ais_bench.benchmark.tasks.openicl_api_infer.merge_dataset_abbr_from_cfg')
     @patch('ais_bench.benchmark.tasks.openicl_api_infer.ProgressBar')
     @patch('ais_bench.benchmark.tasks.openicl_api_infer.TokenProducer')
@@ -798,6 +869,8 @@ class TestOpenICLApiInferTask(unittest.TestCase):
 
         task = self._create_task()
         task.logger = mock_logger
+        task.model_cfg["prefill_concurrency"] = 3
+        task.warmup_size = 0
         task.cli_args["debug"] = False  # 非debug模式，使用multiprocess
         if "abbr" not in task.model_cfg:
             task.model_cfg["abbr"] = "test_model"
@@ -852,6 +925,19 @@ class TestOpenICLApiInferTask(unittest.TestCase):
 
             try:
                 task.run(task_state_manager)
+                self.assertEqual(task.prefill_limiter.concurrency, 3)
+                producer_args = mock_token_producer_class.call_args.args
+                self.assertEqual(producer_args[0], 0)
+                self.assertEqual(producer_args[2], {})
+                summary_logs = [
+                    str(call) for call in mock_logger.info.call_args_list
+                    if "Prefill concurrency summary" in str(call)
+                ]
+                self.assertEqual(len(summary_logs), 1)
+                self.assertIn("limit=3", summary_logs[0])
+                self.assertIn("max_inflight=0", summary_logs[0])
+                self.assertIn("inflight=0", summary_logs[0])
+                self.assertIn("waiting=0", summary_logs[0])
             finally:
                 dataset_shm.close()
                 dataset_shm.unlink()
@@ -959,6 +1045,7 @@ class TestOpenICLApiInferTask(unittest.TestCase):
 
             # 验证KeyboardInterrupt处理逻辑
             mock_logger.warning.assert_called()
+            self.assertIsNone(task.prefill_limiter)
 
     @patch('ais_bench.benchmark.tasks.openicl_api_infer.argparse.ArgumentParser')
     def test_parse_args(self, mock_parser_class):

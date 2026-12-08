@@ -17,7 +17,7 @@ class MindieStreamApi(BaseAPIModel):
 
     Args:
         path (str, optional): Model path or identifier for the specific API model. Defaults to empty string.
-        stream (bool, optional): Whether to enable streaming output. Defaults to False.
+        stream (bool, optional): Whether to enable streaming output. Defaults to True.
         max_out_len (int, optional): Maximum output length, controlling the maximum number of tokens for generated text. Defaults to 4096.
         retry (int, optional): Number of retry attempts when request fails. Defaults to 2.
         api_key (str, optional): API key for the API service. Defaults to empty string.

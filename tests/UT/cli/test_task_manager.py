@@ -71,6 +71,7 @@ class TestTaskManager:
                     with patch('ais_bench.benchmark.cli.workers.WorkFlowExecutor') as mock_workflow_executor:
                         # 设置基本的mock行为
                         mock_args = MagicMock()
+                        mock_args.dry_run = False
                         mock_args_parser_instance = mock_arg_parser.return_value
                         mock_args_parser_instance.parse_args.return_value = mock_args
 
@@ -167,6 +168,25 @@ class TestTaskManager:
         # 验证WorkFlowExecutor被正确初始化和执行
         mocks['mock_workflow_executor'].assert_called_once_with(mock_cfg, [mocks['mock_worker_instance']])
         mocks['mock_workflow_executor_instance'].execute.assert_called_once()
+
+    def test_run_dry_run_skips_workflow_execution(self, setup_mocks):
+        """dry-run 只生成配置，不启动任何工作流任务"""
+        mocks = setup_mocks
+        mocks['mock_args'].search = False
+        mocks['mock_args'].mode = 'perf'
+        mocks['mock_args'].dry_run = True
+        mock_cfg = MagicMock()
+        mock_cfg.work_dir = '/tmp/dry-run'
+        mocks['mock_config_manager_instance'].load_config.return_value = mock_cfg
+
+        task_manager = TaskManager()
+        task_manager.run()
+
+        mocks['mock_config_manager_instance'].load_config.assert_called_once_with(
+            [mocks['mock_worker_instance']]
+        )
+        mocks['mock_workflow_executor'].assert_not_called()
+        mocks['mock_workflow_executor_instance'].execute.assert_not_called()
 
     def test_run_with_empty_workflow(self, setup_mocks):
         """测试run方法在WORK_FLOW返回空列表的情况"""
