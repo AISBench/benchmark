@@ -450,45 +450,32 @@ def cn_math_expression_evaluation(predict, answers):
 
 def cn_vqa_evaluation(predict, answers):
     score = 0
-    if isinstance(answers, list):
-        for j in range(len(answers)):
-            answer = _normalize_answer_value(answers[j]).lower().strip().replace("\n", " ").replace(" ", "")
-            # Skip empty answers (None/NaN/undecodable): "" in predict is always
-            # True, which would silently score 1 for a missing answer.
-            if not answer:
-                continue
-            if isinstance(predict, (int, float)):
-                predict = str(predict)
-            predict = predict.lower().strip().replace("\n"," ").replace(" ", "")
-            if len(answer.split(",")) < 4:
-                if answer in predict:
-                    score = 1
-            else:
-                dist = levenshtein_distance(predict, answer)
-                length = max(len(predict), len(answer))
-                ANLS_value = 0.0 if length == 0 else float(dist) / float(length)
-                ANLS_value = 1 - ANLS_value
-
-                if ANLS_value >= 0.5 and ANLS_value > score:
-                    score = ANLS_value
-
-    else:
-        answers = answers.lower().strip().replace("\n"," ").replace(" ", "")
-        if not answers:
-            return 0
+    # A scalar answer string is equivalent to a single-element candidate list;
+    # reuse the list branch so both paths apply the same scoring (including the
+    # >=4-item ANLS branch that the previous scalar-only path skipped, leaving
+    # exact 4-item matches at score 0).
+    if not isinstance(answers, list):
+        answers = [answers]
+    for j in range(len(answers)):
+        answer = _normalize_answer_value(answers[j]).lower().strip().replace("\n", " ").replace(" ", "")
+        # Skip empty answers (None/NaN/undecodable): "" in predict is always
+        # True, which would silently score 1 for a missing answer.
+        if not answer:
+            continue
+        if isinstance(predict, (int, float)):
+            predict = str(predict)
         predict = predict.lower().strip().replace("\n"," ").replace(" ", "")
-        if len(answers.split(",")) < 4:
-            if answers in predict:
+        if len(answer.split(",")) < 4:
+            if answer in predict:
                 score = 1
-            else:
-                dist = levenshtein_distance(predict, answers)
-                length = max(len(predict), len(answers))
-                ANLS_value = 0.0 if length == 0 else float(dist) / float(length)
-                ANLS_value = 1 - ANLS_value
+        else:
+            dist = levenshtein_distance(predict, answer)
+            length = max(len(predict), len(answer))
+            ANLS_value = 0.0 if length == 0 else float(dist) / float(length)
+            ANLS_value = 1 - ANLS_value
 
-                if ANLS_value >= 0.5 and ANLS_value > score:
-                    score = ANLS_value
-
+            if ANLS_value >= 0.5 and ANLS_value > score:
+                score = ANLS_value
     return score
 
 def extract_first_number(string):

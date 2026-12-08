@@ -75,6 +75,15 @@ class TestEmptyAnswerScoresZero(unittest.TestCase):
         # fixed `len(answers.split(","))` reference, previously `answer`).
         self.assertEqual(cn_vqa_evaluation("巴黎", "巴黎"), 1)
 
+    def test_cn_vqa_evaluation_non_list_four_items_exact_match(self):
+        # Per C-k-Y review: a 4-comma-item scalar answer used to score 0
+        # because the scalar branch only scored <4 items. After unifying the
+        # scalar path onto the single-element-list logic, an exact 4-item
+        # match must score 1, matching the list form.
+        s = "甲,乙,丙,丁"
+        self.assertEqual(cn_vqa_evaluation(s, s), 1)
+        self.assertEqual(cn_vqa_evaluation(s, [s]), 1)
+
     def test_valid_answer_still_scores_one(self):
         # Regression guard: a real match must still score 1 after the empty-skip.
         self.assertEqual(vqa_evaluation("the answer is paris", ["paris"]), 1)
