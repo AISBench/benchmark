@@ -1,8 +1,9 @@
-"""Regression tests for _normalize_answer_value and empty-answer scoring.
+"""Regression tests for OCRBench V2 answer normalization.
 
-Covers the chen-meraklis review: None/NaN/bytes answers must not score 1 via
-the `"" in predict` always-True path. The dataset module has heavy optional
-deps (nltk/zss/apted); skip the whole module if it cannot be imported.
+The ``normalize_answer_value`` helper lives in the lightweight
+``ocrbench_v2_utils`` module (no jieba/nltk/apted/zss deps) so these tests run
+in CI. The end-to-end ``vqa_evaluation*`` functions stay behind an availability
+guard because they require the heavy dataset deps.
 """
 
 import unittest
@@ -12,9 +13,10 @@ try:
 except ImportError:
     np = None
 
+from ais_bench.benchmark.datasets.ocrbench_v2_utils import normalize_answer_value
+
 try:
     from ais_bench.benchmark.datasets.ocrbench_v2 import (
-        _normalize_answer_value,
         cn_vqa_evaluation,
         vqa_evaluation,
         vqa_evaluation_case_sensitive,
@@ -25,25 +27,24 @@ except ImportError:
     OCRBENCH_AVAILABLE = False
 
 
-@unittest.skipUnless(OCRBENCH_AVAILABLE, "ocrbench_v2 optional deps not installed")
 class TestNormalizeAnswerValue(unittest.TestCase):
     def test_none_and_nan_become_empty(self):
-        self.assertEqual(_normalize_answer_value(None), "")
-        self.assertEqual(_normalize_answer_value(float("nan")), "")
+        self.assertEqual(normalize_answer_value(None), "")
+        self.assertEqual(normalize_answer_value(float("nan")), "")
         if np is not None:
-            self.assertEqual(_normalize_answer_value(np.nan), "")
+            self.assertEqual(normalize_answer_value(np.nan), "")
 
     def test_bytes_decoded(self):
-        self.assertEqual(_normalize_answer_value(b"paris"), "paris")
+        self.assertEqual(normalize_answer_value(b"paris"), "paris")
 
     def test_numeric_to_str(self):
-        self.assertEqual(_normalize_answer_value(42), "42")
-        self.assertEqual(_normalize_answer_value(3.14), "3.14")
+        self.assertEqual(normalize_answer_value(42), "42")
+        self.assertEqual(normalize_answer_value(3.14), "3.14")
         if np is not None:
-            self.assertEqual(_normalize_answer_value(np.int64(7)), "7")
+            self.assertEqual(normalize_answer_value(np.int64(7)), "7")
 
     def test_str_unchanged(self):
-        self.assertEqual(_normalize_answer_value("hello"), "hello")
+        self.assertEqual(normalize_answer_value("hello"), "hello")
 
 
 @unittest.skipUnless(OCRBENCH_AVAILABLE, "ocrbench_v2 optional deps not installed")
@@ -64,6 +65,15 @@ class TestEmptyAnswerScoresZero(unittest.TestCase):
 
     def test_cn_vqa_evaluation_none_answer(self):
         self.assertEqual(cn_vqa_evaluation("答案是巴黎", [None]), 0)
+
+    def test_vqa_evaluation_non_list_empty_answer(self):
+        # Non-list branch: empty answers string must return 0, not 1.
+        self.assertEqual(vqa_evaluation("the answer is paris", ""), 0)
+
+    def test_cn_vqa_evaluation_non_list_match(self):
+        # Non-list branch: a real match must score 1 (also exercises the
+        # fixed `len(answers.split(","))` reference, previously `answer`).
+        self.assertEqual(cn_vqa_evaluation("巴黎", "巴黎"), 1)
 
     def test_valid_answer_still_scores_one(self):
         # Regression guard: a real match must still score 1 after the empty-skip.

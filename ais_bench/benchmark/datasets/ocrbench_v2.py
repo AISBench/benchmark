@@ -28,6 +28,7 @@ from itertools import product
 import zipfile
 import shutil
 from collections import namedtuple
+from ais_bench.benchmark.datasets.ocrbench_v2_utils import normalize_answer_value as _normalize_answer_value
 import distance
 
 from datasets import Dataset
@@ -368,35 +369,6 @@ def levenshtein_distance(s1, s2):
     return distances[-1]
 
 
-def _normalize_answer_value(value):
-    """Coerce a dataset answer value to a comparable string.
-
-    pandas-read CSV fields can be None / NaN / bytes / numpy scalars, and a
-    bare ``str()`` turns those into ``"None"`` / ``"nan"`` / ``"b'abc'"`` — text
-    that can spuriously match a prediction and inflate the score. Map them to
-    safe strings instead: None/NaN -> "" (no match), bytes -> decoded, numeric
-    (incl. numpy scalars) -> ``str()``, str -> unchanged.
-    """
-    if value is None:
-        return ""
-    if isinstance(value, (bytes, bytearray)):
-        return value.decode(errors="replace")
-    if isinstance(value, bool):
-        return str(value)
-    if isinstance(value, (int, float)):
-        if isinstance(value, float) and math.isnan(value):
-            return ""
-        return str(value)
-    try:
-        if isinstance(value, (np.integer, np.floating)):
-            if np.isnan(value):
-                return ""
-            return str(value)
-    except (TypeError, ValueError):
-        pass
-    return str(value)
-
-
 def vqa_evaluation_case_sensitive(predict, answers):
     score = 0
     if isinstance(answers, list):
@@ -505,7 +477,7 @@ def cn_vqa_evaluation(predict, answers):
         if not answers:
             return 0
         predict = predict.lower().strip().replace("\n"," ").replace(" ", "")
-        if len(answer.split(",")) < 4:
+        if len(answers.split(",")) < 4:
             if answers in predict:
                 score = 1
             else:
