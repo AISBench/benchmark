@@ -27,7 +27,7 @@ cmath/
 | cmath_gen_0_shot_cot_str | Chinese CoT generation | accuracy | 0-shot | str | `from ais_bench.benchmark.configs.datasets.cmath.cmath_gen_0_shot_cot_str import cmath_datasets as datasets` | [cmath_gen_0_shot_cot_str.py](cmath_gen_0_shot_cot_str.py) |
 
 ## 评测口径与验证
-合法输入沿用官方候选抽取和数值比较：整数严格相等，其他相对差小于 1%。失败预测保留分母。非法分数抛出 ValueError，非字符串预测判错；修复中间匹配正则的连字符转义并删除未使用的 exception_regs 参数。以上属于对上游异常行为的健壮性修复。中文分数转换支持“3分之1”等阿拉伯数字形式，不支持“五分之三”等汉字数字。训练集为空，chat/str 使用不同 abbr。
+数值匹配沿用官方规则，整数严格相等，其他数值的相对差须小于 1%。候选抽取保留负号，例如“答案是-3 米”只匹配 -3。逐题明细的 `predictions` 列出参与判分的候选，`origin_prediction` 保留模型原文。失败预测保留在分母中。非法分数抛出 ValueError，非字符串预测判错。中文分数转换支持“3分之1”等阿拉伯数字形式，不支持“五分之三”等汉字数字。训练集为空，chat/str 使用不同 abbr。
 
 ```bash
 ais_bench --models vllm_api_general_chat --datasets cmath_gen_0_shot_cot_chat_prompt --num-prompts 10

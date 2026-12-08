@@ -105,6 +105,22 @@ def test_malformed_reference_expect_rejected(tmp_path, answer):
         CMATHDataset.load(str(tmp_path))
 
 
-def test_middle_hyphen_expect_candidate_extracted():
-    from ais_bench.benchmark.datasets.cmath import extract_digits_from_line
-    assert '3' in extract_digits_from_line('答案是-3 米')
+@pytest.mark.parametrize('response,candidate,opposite', [
+    ('答案是-3 米', '-3', '3'),
+    ('答案： -3', '-3', '3'),
+    ('-3米', '-3', '3'),
+    ('-3', '-3', '3'),
+    ('答案：-1/2', '-1/2', '0.5'),
+    ('答案：-1.5%', '-1.5%', '0.015'),
+])
+def test_signed_prediction_expect_only_signed_reference_matches(response, candidate, opposite):
+    result = CmathEvaluator().score([response, response], [opposite, candidate])
+    assert result['accuracy'] == 50
+    assert [detail['correct'] for detail in result['details']] == [False, True]
+    assert all(detail['pred'] == [candidate] for detail in result['details'])
+
+
+def test_score_details_expect_candidates_used_for_matching():
+    result = CmathEvaluator().score(['答案：1/2', '1\n2\n3'], ['0.5', '2'])
+    assert [detail['pred'] for detail in result['details']] == [['1/2'], ['2', '3']]
+    assert result['accuracy'] == 100

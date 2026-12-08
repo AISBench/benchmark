@@ -27,7 +27,7 @@ cmath/
 | cmath_gen_0_shot_cot_str | Chinese CoT generation | accuracy | 0-shot | str | `from ais_bench.benchmark.configs.datasets.cmath.cmath_gen_0_shot_cot_str import cmath_datasets as datasets` | [cmath_gen_0_shot_cot_str.py](cmath_gen_0_shot_cot_str.py) |
 
 ## Evaluation Protocol and Validation
-Official candidate extraction and numeric matching are retained for valid inputs: integer equality, otherwise relative difference below 1%. Failed predictions remain in the denominator. Invalid fractions raise ValueError and non-string predictions are marked incorrect. The middle regex hyphen is explicitly escaped; the unused exception_regs parameter was removed. These are documented robustness fixes to upstream helpers. Chinese fraction conversion accepts Arabic digits such as 3分之1, not Chinese numeral words. Train is empty; chat/str abbreviations are distinct.
+Numeric matching follows the official rules. Integers must match exactly. Other values must have a relative difference below 1%. Candidate extraction preserves the minus sign, so “答案是-3 米” matches only -3. Per-example results list the scored candidates in `predictions` and the original response in `origin_prediction`. Failed predictions remain in the denominator. Invalid fractions raise ValueError and non-string predictions are marked incorrect. Chinese fraction conversion accepts Arabic digits such as 3分之1, not Chinese numeral words. Train is empty; chat/str abbreviations are distinct.
 
 ```bash
 ais_bench --models vllm_api_general_chat --datasets cmath_gen_0_shot_cot_chat_prompt --num-prompts 10

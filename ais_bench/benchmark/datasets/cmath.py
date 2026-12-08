@@ -13,10 +13,13 @@ from .base import BaseDataset
 
 __all__ = ['CMATHDataset', 'cmath_postprocess', 'CmathEvaluator']
 
-REG_DIGITS_SINGLETON = re.compile(r"^\d+[./]?\d*%?$")
-REG_DIGITS_BEGIN = re.compile(r"^(\d+[./]?\d*%?) ?(?=[\u4e00-\u9fa5,，。°℃$])")
-REG_DIGITS_MIDDLE = re.compile(r"(?<=[\u4e00-\u9fa5$:：，＝≈=\->{]) ?(\d+[./]?\d*%?) ?(?:[\u4e00-\u9fa5,，。°℃$}（]|\([^\d\s]|\.$)")
-REG_DIGITS_END = re.compile(r"(?<=[\u4e00-\u9fa5$:：＝≈=\->]) ?(\d+[./]?\d*%?)$")
+NUMBER = r"-?\d+[./]?\d*%?"
+REG_DIGITS_SINGLETON = re.compile(rf"^{NUMBER}$")
+REG_DIGITS_BEGIN = re.compile(rf"^({NUMBER}) ?(?=[\u4e00-\u9fa5,，。°℃$])")
+REG_DIGITS_MIDDLE = re.compile(
+    r"(?<=[\u4e00-\u9fa5$:：，＝≈=>{]) ?" + rf"({NUMBER}) ?"
+    r"(?:[\u4e00-\u9fa5,，。°℃$}（]|\([^\d\s]|\.$)")
+REG_DIGITS_END = re.compile(rf"(?<=[\u4e00-\u9fa5$:：＝≈=>]) ?({NUMBER})$")
 
 REG_NORM = re.compile(r"(?<=\d)[, ](?=\d)")
 REG_LATEX_FRAC = re.compile(r'\\frac{([^}]+)}{([^}]+)}')
@@ -104,7 +107,7 @@ def extract_digits_prediction(response, truncation="t"):
             res = candidates[:2] + candidates[-2:]
     else:
         raise ValueError("Illegal truncation argument... Only `h`, `t`, `ht` or None are supported.")
-    return list(set(res))
+    return list(dict.fromkeys(res))
 
 
 def string2num(string: str):
@@ -201,5 +204,5 @@ class CmathEvaluator(BaseEvaluator):
         for pred, ref in zip(predictions, references):
             candidates = extract_digits_prediction(pred)
             correct = match_digit_response(ref, candidates)
-            details.append(dict(pred=pred, answer=ref, candidates=candidates, correct=correct))
+            details.append(dict(pred=candidates, answer=ref, candidates=candidates, correct=correct))
         return dict(accuracy=100 * sum(d['correct'] for d in details) / len(details), details=details)
