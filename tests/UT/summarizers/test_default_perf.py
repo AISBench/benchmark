@@ -110,7 +110,7 @@ class TestDefaultPerfSummarizer(unittest.TestCase):
     @patch('ais_bench.benchmark.summarizers.default_perf.build_model_from_cfg')
     @patch('ais_bench.benchmark.summarizers.default_perf.init_db')
     @patch('ais_bench.benchmark.summarizers.default_perf.load_all_numpy_from_db')
-    @patch('ais_bench.benchmark.summarizers.default_perf.is_mm_prompt')
+    @patch('ais_bench.benchmark.utils.perf_details.is_mm_prompt')
     @patch('ais_bench.benchmark.summarizers.default_perf.AISTokenizer')
     @patch('ais_bench.benchmark.summarizers.default_perf.load_tokenizer')
     def test_calc_perf_data_success(self, mock_load_tokenizer, mock_aistokenizer, mock_is_mm_prompt, mock_load_all_numpy_from_db,
@@ -171,7 +171,7 @@ class TestDefaultPerfSummarizer(unittest.TestCase):
         details = []
         summarizer = DefaultPerfSummarizer(self.config, self.calculator_cfg)
         summarizer._calc_perf_data(details, self.model_cfg, "/tmp/db", rows)
-        tokenizer.return_value.encode.assert_not_called()
+        tokenizer.assert_not_called()
         self.assertEqual([row["end_time"] for row in details], [8, 10])
         self.assertEqual([row["latency"] for row in details], [7, 7])
         self.assertEqual([row["ttft"] for row in details], [1, None])
@@ -431,7 +431,7 @@ class TestDefaultPerfSummarizer(unittest.TestCase):
             self.assertTrue(mock_pbar.n >= 3)  # 进度条至少更新到了3
             mock_pbar.refresh.assert_called()
 
-    @patch('ais_bench.benchmark.summarizers.default_perf.is_mm_prompt')
+    @patch('ais_bench.benchmark.utils.perf_details.is_mm_prompt')
     @patch('ais_bench.benchmark.summarizers.default_perf.build_model_from_cfg')
     @patch('ais_bench.benchmark.summarizers.default_perf.init_db')
     @patch('ais_bench.benchmark.summarizers.default_perf.load_all_numpy_from_db')
@@ -509,7 +509,7 @@ class TestDefaultPerfSummarizer(unittest.TestCase):
         }
 
         summarizer = DefaultPerfSummarizer(self.config, self.calculator_cfg)
-        with patch('ais_bench.benchmark.summarizers.default_perf.is_mm_prompt', return_value=False):
+        with patch('ais_bench.benchmark.utils.perf_details.is_mm_prompt', return_value=False):
             summarizer._calc_perf_data(manager_list, self.model_cfg, "/tmp/db", [perf_data])
 
         # 验证结果

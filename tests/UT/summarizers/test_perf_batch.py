@@ -307,6 +307,39 @@ class TestRenderBatchPerfReport(unittest.TestCase):
         self.assertNotIn("<script>alert(1)</script>", content)
         self.assertIn("AISBench 性能测试报告", content)
 
+    def test_request_charts_fill_only_missing_usage_from_runtime_config(self):
+        path = self.work_dir / "performances/m-bs4/synthetic_details.jsonl"
+        base = {"db_name": "d", "time_points": [0, 1, 3], "input": "prompt", "prediction": "answer"}
+        records = [
+            base, dict(base, input_tokens=0, output_tokens=0),
+            dict(base, input_tokens=5, output_tokens=None), dict(base, success=False),
+            dict(base, input=[{"content": [{"type": "image_url"}]}], output_tokens=1),
+        ]
+        path.write_text("\n".join(map(json.dumps, records)), encoding="utf-8")
+        explicit = self.work_dir / "performances/m-bs16/synthetic_details.jsonl"
+        explicit.write_text(json.dumps(records[1]), encoding="utf-8")
+        manifest = _make_manifest(self.combos)
+        # Rendering archived results must not load a tokenizer specified by the manifest.
+        manifest["combos"][0]["model_config"].update(path="untrusted", trust_remote_code=True)
+        with mock.patch.object(perf_batch, "AISTokenizer") as tokenizer, \
+                mock.patch.object(perf_batch, "_build_request_charts", return_value=[]) as charts:
+            tokenizer.return_value.encode.side_effect = lambda text: list(text)
+            for configs, expected in [
+                (None, [(None, None), (0, 0), (5, None), (None, None), (None, 1)]),
+                ({"m-bs4": {"path": "configured"}, "m-bs16": {"path": "unused"}},
+                 [(6, 6), (0, 0), (5, 6), (None, None), (0, 1)]),
+            ]:
+                charts.reset_mock()
+                self.assertIsNotNone(aggregate_batch_perf(self.work_dir, manifest, model_configs=configs).html_path)
+                rows = charts.call_args_list[0].args[0]
+                self.assertEqual([(r["input_len"], r["output_len"]) for r in rows], expected)
+                self.assertFalse(rows[3]["success"])
+                if configs is None:
+                    tokenizer.assert_not_called()
+            tokenizer.assert_called_once_with("configured", False)
+            self.assertEqual(tokenizer.return_value.encode.call_args_list,
+                             [mock.call("prompt"), mock.call("answer"), mock.call("answer")])
+
     def test_plotly_inlined_by_default(self):
         """默认内联 plotly.min.js，离线机器打开报告也能出图"""
         if perf_batch._load_template() is None:

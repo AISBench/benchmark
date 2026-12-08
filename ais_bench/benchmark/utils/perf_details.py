@@ -7,6 +7,22 @@ numbers and units rendered in reports stay unchanged.
 
 import numpy as np
 
+from ais_bench.benchmark.utils.prompt import is_mm_prompt
+
+
+def request_token_counts(record, count_tokens=None):
+    """Use service usage when present, including zero, and encode only missing counts."""
+    input_tokens, output_tokens = record.get("input_tokens"), record.get("output_tokens")
+    prompt, prediction = record.get("input"), record.get("prediction")
+    if input_tokens is None and prompt is not None:
+        if is_mm_prompt(prompt):
+            input_tokens = 0
+        elif count_tokens is not None:
+            input_tokens = count_tokens(prompt)
+    if output_tokens is None and prediction is not None and count_tokens is not None:
+        output_tokens = count_tokens(prediction)
+    return input_tokens, output_tokens
+
 
 def derive_request_metrics(time_points, output_tokens, *, stream_end_time=None) -> dict:
     """Derive latency/TTFT/TPOT/ITL from a request's time points (seconds).

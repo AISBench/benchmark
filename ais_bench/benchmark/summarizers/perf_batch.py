@@ -16,6 +16,7 @@ import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -23,7 +24,9 @@ import numpy as np
 
 from ais_bench.benchmark import __version__
 from ais_bench.benchmark.utils.logging.logger import AISLogger
-from ais_bench.benchmark.utils.perf_details import derive_request_metrics
+from ais_bench.benchmark.utils.file.load_tokenizer import AISTokenizer
+from ais_bench.benchmark.utils.logging.exceptions import FileOperationError
+from ais_bench.benchmark.utils.perf_details import derive_request_metrics, request_token_counts
 from ais_bench.benchmark.utils.perf_manifest import MANIFEST_FILENAME
 
 logger = AISLogger()
@@ -923,7 +926,7 @@ def _resolve_db_data(perf_dir: Path, db_name: str):
 
 
 def _load_detail_rows(perf_dir: Path, dataset_abbr: str,
-                      ttft_valid: bool) -> List[dict]:
+                      ttft_valid: bool, count_tokens=None) -> List[dict]:
     """读取逐请求明细并还原 time_points，用于逐组合的请求明细表。
     ttft_valid 为 False（非流式）时不推导 TTFT/TPOT/ITL，只保留时延与 token 数。"""
     path = perf_dir / f"{dataset_abbr}_details.jsonl"
@@ -969,6 +972,8 @@ def _load_detail_rows(perf_dir: Path, dataset_abbr: str,
                              "output_len": None})
                 continue
             output_tokens = record.get("output_tokens")
+            if count_tokens is not None:
+                input_tokens, output_tokens = request_token_counts(record, count_tokens)
             derived = derive_request_metrics(time_points, output_tokens, stream_end_time=stream_end_time)
             # 公共函数统一返回秒，此处按报告口径换算为毫秒
             latency = float(derived["latency"]) * 1000
@@ -1204,11 +1209,20 @@ def _recommendations(rows: List[dict], best_groups: List[dict]) -> List[Tuple[st
 
 
 def render_batch_perf_report(rows: List[dict], manifest: dict,
-                             warnings: List[str], out_dir: Path) -> Optional[Path]:
+                             warnings: List[str], out_dir: Path, *, model_configs=None) -> Optional[Path]:
     """以与 CSV 同源的 rows 渲染 `batch_perf_report.html`；异常只告警。"""
     template = _load_template()
     if template is None:
         return None
+
+    @lru_cache(maxsize=1)
+    def load_report_tokenizer(path, trust_remote_code):
+        try:
+            return AISTokenizer(path, trust_remote_code)
+        except (FileOperationError, ImportError) as exc:
+            logger.warning(f"Cannot fill missing request token counts: {exc}")
+            return None
+
     try:
         charts = _build_charts(rows)
         report_rows = []
@@ -1227,8 +1241,15 @@ def render_batch_perf_report(rows: List[dict], manifest: dict,
                 continue
             perf_dir = out_dir / "performances" / str(row.get("model_abbr"))
             ttft_valid = bool(row.get("ttft_valid"))
+            cfg = (model_configs or {}).get(row["model_abbr"], {})
+
+            def count_tokens(text):
+                tokenizer = load_report_tokenizer(cfg["path"], cfg.get("trust_remote_code", False))
+                return len(tokenizer.encode(text)) if tokenizer is not None else None
+
             detail_rows = _load_detail_rows(
-                perf_dir, str(row.get("dataset_abbr")), ttft_valid=ttft_valid)
+                perf_dir, str(row.get("dataset_abbr")), ttft_valid=ttft_valid,
+                count_tokens=count_tokens if cfg.get("path") else None)
             detail_total = len(detail_rows)
             detail_rows = _limit_detail_rows(detail_rows)
             if detail_total > len(detail_rows):
@@ -1331,7 +1352,7 @@ def render_batch_perf_report(rows: List[dict], manifest: dict,
 
 
 def aggregate_batch_perf(work_dir, manifest: Optional[dict] = None,
-                         warnings: Optional[List[str]] = None) -> BatchPerfArtifacts:
+                         warnings: Optional[List[str]] = None, *, model_configs=None) -> BatchPerfArtifacts:
     """聚合 manifest 内各组合的性能结果，产出 CSV 与 HTML 报告。
 
     manifest 不存在或组合数 ≤ 1 时跳过（单组合零开销）；个别组合结果缺失时该行
@@ -1374,7 +1395,7 @@ def aggregate_batch_perf(work_dir, manifest: Optional[dict] = None,
     for warning in list(manifest.get("warnings") or []) + list(warnings or []):
         if warning not in merged_warnings:
             merged_warnings.append(warning)
-    html_path = render_batch_perf_report(rows, manifest, merged_warnings, work_path)
+    html_path = render_batch_perf_report(rows, manifest, merged_warnings, work_path, model_configs=model_configs)
     if html_path is not None:
         logger.info(f"Batch perf report written to {html_path}")
     return BatchPerfArtifacts(csv_path=csv_path, html_path=html_path)

@@ -94,7 +94,7 @@ models = [ # 相当于自定义配置文件中通过 `from ais_bench.benchmark.c
 - `batch_size` 设置过大可能导致 CPU 占用过高，请根据硬件条件合理配置。
 - 服务化推理评测 API 默认使用的服务地址为 `localhost:8080`。实际使用时需根据实际部署修改为服务化后端的 IP 和端口。
 - 当使用 IPv6 字面量（如 `::1`、`2001:db8::1`）作为 `host_ip` 时，工具会在生成的访问 URL 中自动为其添加方括号（例如 `http://[2001:db8::1]:8080/`），无需在配置中手动编写方括号。
-- `vllm_api_responses` 和 `vllm_api_responses_stream` 使用 OpenAI Responses API（`v1/responses`）。请求将 `max_out_len` 映射为 `max_output_tokens`。输入和输出 token 数取自响应的 `usage`，缺失时由汇总器分词计算。
+- `vllm_api_responses` 和 `vllm_api_responses_stream` 使用 OpenAI Responses API（`v1/responses`）。请求将 `max_out_len` 映射为 `max_output_tokens`。输入和输出 token 数取自响应的 `usage`。若其中一项缺失，汇总器使用配置的分词器补算该项，并保留服务端返回的计数（包括 0）。未配置分词器时，批量报表的逐请求明细将缺失项留空。
   - 非流式响应仅在状态为 `completed` 或 `incomplete` 且无错误时记为成功。达到 `max_output_tokens` 属于 `incomplete` 的一种情况。
   - 流式响应收到 `response.completed` 或 `response.incomplete` 时记为成功。收到 `response.failed` 或 `error` 时直接记为失败。若流在终止事件前关闭，AISBench 会重试，总尝试次数由 `retry` 控制。
   - 端到端时延和吞吐量的统计时间窗均截至终止事件。TTFT 从请求开始计时，到首个非空 `response.output_text.delta` 到达为止。无文本的成功请求仍计入时延和吞吐统计，TTFT 缺失。
