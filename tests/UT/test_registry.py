@@ -12,6 +12,7 @@ from ais_bench.benchmark.registry import (
     TASKS,
     TEXT_POSTPROCESSORS,
     Registry,
+    _discovery_warned,
     _plugin_load_cache,
     _submodule_exists,
     build_from_cfg,
@@ -19,6 +20,7 @@ from ais_bench.benchmark.registry import (
     get_plugin_locations,
     load_class,
 )
+import ais_bench.benchmark.registry as _registry_mod
 
 
 class TestRegistry(unittest.TestCase):
@@ -146,11 +148,39 @@ class TestRegistry(unittest.TestCase):
     def test_get_plugin_locations_handles_discovery_failure(
             self, mock_entry_points):
         """A metadata discovery failure does not break registry creation."""
-        with self.assertLogs('ais_bench', level='WARNING') as log_ctx:
-            self.assertEqual(get_plugin_locations('models'), [])
+        _registry_mod._discovery_warned = False
+        try:
+            with self.assertLogs('ais_bench', level='WARNING') as log_ctx:
+                self.assertEqual(get_plugin_locations('models'), [])
+        finally:
+            _registry_mod._discovery_warned = False
         mock_entry_points.assert_called_once_with()
         self.assertTrue(
             any('metadata unavailable' in line for line in log_ctx.output))
+
+    @patch('ais_bench.benchmark.registry.entry_points',
+           side_effect=RuntimeError('metadata unavailable'))
+    def test_get_plugin_locations_discovery_failure_warns_once(
+            self, mock_entry_points):
+        """A persistent discovery failure warns only once across registries."""
+        _registry_mod._discovery_warned = False
+        try:
+            with self.assertLogs('ais_bench', level='DEBUG') as log_ctx:
+                for module_dir in ('models', 'clients', 'datasets'):
+                    self.assertEqual(
+                        get_plugin_locations(module_dir), [])
+        finally:
+            _registry_mod._discovery_warned = False
+
+        warning_lines = [
+            line for line in log_ctx.output
+            if 'WARNING' in line and 'metadata unavailable' in line
+        ]
+        # Exactly one WARNING despite three probes; repeats degrade to DEBUG.
+        self.assertEqual(len(warning_lines), 1)
+        self.assertTrue(any(
+            'DEBUG' in line and 'discovery failed again' in line
+            for line in log_ctx.output))
 
     @patch('ais_bench.benchmark.registry.entry_points')
     def test_get_plugin_locations_logs_missing_submodule_at_debug(

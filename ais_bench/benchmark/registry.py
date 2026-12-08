@@ -17,6 +17,10 @@ logger = AISLogger()
 # and warn only on the first failure.
 _LOAD_FAILED = object()
 _plugin_load_cache: dict = {}
+# True once we have warned about an ``entry_points()`` discovery failure. The
+# discovery path is also hit once per Registry, so without this flag a broken
+# importlib.metadata would emit 17 identical warnings at startup.
+_discovery_warned = False
 
 
 def load_class(class_path):
@@ -60,9 +64,11 @@ def get_plugin_locations(module_dir):
     导入(自带 ``_imported`` 守卫),那时循环导入的各方都已初始化完成。
 
     本函数会被每个 Registry 各调用一次(见文件末尾循环),插件 ``entry_point``
-    的加载结果按 ``entry_point.value`` 缓存,单个坏插件只告警一次,不随注册器
-    数量重复刷屏。
+    的加载结果按 ``entry_point.value`` 缓存, ``entry_points()`` 发现失败用
+    ``_discovery_warned`` 标志去重,单个坏插件或元数据损坏都只告警一次,不随
+    注册器数量重复刷屏。
     """
+    global _discovery_warned
     locations = []
     try:
         # 使用 .select() 方法替代已弃用的 .get() 方法
@@ -88,11 +94,20 @@ def get_plugin_locations(module_dir):
                     exc_info=True,
                 )
     except Exception as exc:
-        logger.warning(
-            "Failed to discover AISBench plugin entry points: %s; "
-            "plugin modules may be unavailable.",
-            exc,
-        )
+        # Discovery failure is also hit once per Registry; warn only the first
+        # time and degrade the repeats to debug so a broken importlib.metadata
+        # does not flood startup with 17 identical warnings.
+        if not _discovery_warned:
+            logger.warning(
+                "Failed to discover AISBench plugin entry points: %s; "
+                "plugin modules may be unavailable.",
+                exc,
+            )
+            _discovery_warned = True
+        else:
+            logger.debug(
+                "AISBench plugin entry point discovery failed again: %s", exc,
+            )
     return locations
 
 
