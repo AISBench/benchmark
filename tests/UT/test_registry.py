@@ -12,6 +12,7 @@ from ais_bench.benchmark.registry import (
     TASKS,
     TEXT_POSTPROCESSORS,
     Registry,
+    _plugin_load_cache,
     _submodule_exists,
     build_from_cfg,
     get_locations,
@@ -78,12 +79,16 @@ class TestRegistry(unittest.TestCase):
             missing_root.mkdir()
 
             valid_entry_point = MagicMock()
+            valid_entry_point.value = 'valid_plugin:register'
             valid_entry_point.load.return_value = SimpleNamespace(
                 __name__='valid_plugin', __path__=[str(valid_root)])
             missing_entry_point = MagicMock()
+            missing_entry_point.value = 'missing_plugin:register'
             missing_entry_point.load.return_value = SimpleNamespace(
                 __name__='missing_plugin', __path__=[str(missing_root)])
             broken_entry_point = MagicMock()
+            broken_entry_point.name = 'broken_plugin'
+            broken_entry_point.value = 'broken_plugin_pkg:register'
             broken_entry_point.load.side_effect = RuntimeError('broken plugin')
             mock_entry_points.return_value.select.return_value = [
                 valid_entry_point,
@@ -91,8 +96,11 @@ class TestRegistry(unittest.TestCase):
                 broken_entry_point,
             ]
 
-            with patch('builtins.__import__') as mock_import:
-                locations = get_plugin_locations('models')
+            # assertLogs must enter before __import__ is patched, otherwise its
+            # own lazy import is captured by the mock.
+            with self.assertLogs('ais_bench', level='WARNING') as log_ctx:  # noqa: SIM117
+                with patch('builtins.__import__') as mock_import:
+                    locations = get_plugin_locations('models')
 
         self.assertEqual(locations, ['valid_plugin.models'])
         mock_entry_points.return_value.select.assert_called_once_with(
@@ -101,14 +109,103 @@ class TestRegistry(unittest.TestCase):
         missing_entry_point.load.assert_called_once_with()
         broken_entry_point.load.assert_called_once_with()
         mock_import.assert_not_called()
+        broken_logs = [line for line in log_ctx.output if 'broken_plugin' in line]
+        self.assertTrue(broken_logs)
+        self.assertTrue(any('broken_plugin_pkg:register' in line for line in broken_logs))
+        self.assertTrue(any('broken plugin' in line for line in broken_logs))
+        self.assertTrue(any('unavailable' in line for line in broken_logs))
+
+    @patch('ais_bench.benchmark.registry.entry_points')
+    def test_get_plugin_locations_warns_once_across_registries(self, mock_entry_points):
+        """A broken plugin warns only once even when probed by many registries."""
+        broken_entry_point = MagicMock()
+        broken_entry_point.name = 'broken_plugin'
+        broken_entry_point.value = 'broken_plugin_pkg:register'
+        broken_entry_point.load.side_effect = RuntimeError('broken plugin')
+        mock_entry_points.return_value.select.return_value = [broken_entry_point]
+
+        _plugin_load_cache.clear()
+        try:
+            with self.assertLogs('ais_bench', level='WARNING') as log_ctx:
+                for module_dir in ('models', 'clients', 'datasets'):
+                    self.assertEqual(
+                        get_plugin_locations(module_dir), [])
+        finally:
+            _plugin_load_cache.clear()
+
+        warning_lines = [
+            line for line in log_ctx.output
+            if 'WARNING' in line and 'broken_plugin' in line
+        ]
+        self.assertEqual(len(warning_lines), 1)
+        # The entry point is loaded (and thus fails) only once despite three probes.
+        broken_entry_point.load.assert_called_once_with()
 
     @patch('ais_bench.benchmark.registry.entry_points',
            side_effect=RuntimeError('metadata unavailable'))
     def test_get_plugin_locations_handles_discovery_failure(
             self, mock_entry_points):
         """A metadata discovery failure does not break registry creation."""
-        self.assertEqual(get_plugin_locations('models'), [])
+        with self.assertLogs('ais_bench', level='WARNING') as log_ctx:
+            self.assertEqual(get_plugin_locations('models'), [])
         mock_entry_points.assert_called_once_with()
+        self.assertTrue(
+            any('metadata unavailable' in line for line in log_ctx.output))
+
+    @patch('ais_bench.benchmark.registry.entry_points')
+    def test_get_plugin_locations_logs_missing_submodule_at_debug(
+            self, mock_entry_points):
+        """A discovered plugin without the target submodule is logged at debug."""
+        _plugin_load_cache.clear()
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                plugin_root = root / 'plugin_without_models'
+                plugin_root.mkdir()
+                entry_point = MagicMock()
+                entry_point.value = 'plugin_without_models:register'
+                entry_point.load.return_value = SimpleNamespace(
+                    __name__='plugin_without_models', __path__=[str(plugin_root)])
+                mock_entry_points.return_value.select.return_value = [entry_point]
+
+                with self.assertLogs('ais_bench', level='DEBUG') as log_ctx:
+                    locations = get_plugin_locations('models')
+        finally:
+            _plugin_load_cache.clear()
+
+        self.assertEqual(locations, [])
+        self.assertTrue(any(
+            'plugin_without_models' in line and 'models' in line
+            for line in log_ctx.output))
+
+    @patch('ais_bench.benchmark.registry.entry_points')
+    def test_get_plugin_locations_submodule_check_failure_is_debug(
+            self, mock_entry_points):
+        """A raising ``_submodule_exists`` degrades to debug, not a discovery warning."""
+        _plugin_load_cache.clear()
+        try:
+            entry_point = MagicMock()
+            entry_point.value = 'evil_plugin:register'
+            entry_point.load.return_value = SimpleNamespace(
+                __name__='evil_plugin', __path__=['/nonexistent/path'])
+            mock_entry_points.return_value.select.return_value = [entry_point]
+
+            # ``_submodule_exists`` walks ``__path__`` entries; a vanished base dir
+            # is normally fine, so force a raise to cover the guarded branch.
+            with patch(
+                'ais_bench.benchmark.registry._submodule_exists',
+                side_effect=OSError('fs check failed'),
+            ):
+                with self.assertLogs('ais_bench', level='DEBUG') as log_ctx:
+                    locations = get_plugin_locations('models')
+        finally:
+            _plugin_load_cache.clear()
+
+        self.assertEqual(locations, [])
+        # No WARNING surfaced for what is a per-entry failure, only DEBUG.
+        self.assertFalse(any('WARNING' in line for line in log_ctx.output))
+        self.assertTrue(any(
+            'evil_plugin' in line and 'models' in line for line in log_ctx.output))
 
     def test_registry_register_module(self):
         """Test Registry register_module method."""

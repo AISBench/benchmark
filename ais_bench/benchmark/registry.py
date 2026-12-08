@@ -6,6 +6,18 @@ from typing import Callable, List, Optional, Type, Union
 from mmengine.registry import METRICS as MMENGINE_METRICS
 from mmengine.registry import Registry as OriginalRegistry
 
+from ais_bench.benchmark.utils.logging.logger import AISLogger
+
+logger = AISLogger()
+
+# Sentinel marking an entry point whose ``load()`` already failed. ``get_plugin``
+# ``_locations`` is invoked once per Registry (17x at module import, see the loop
+# at the bottom of this file), so a single broken plugin would otherwise trigger
+# 17 identical warnings. We cache the load result keyed by ``entry_point.value``
+# and warn only on the first failure.
+_LOAD_FAILED = object()
+_plugin_load_cache: dict = {}
+
 
 def load_class(class_path):
     """动态加载类路径并返回类对象"""
@@ -46,20 +58,73 @@ def get_plugin_locations(module_dir):
     只做文件系统级存在性检查,不执行任何插件代码。位置字符串交给 mmengine
     Registry 在首次 ``get()`` 未命中时通过 ``import_from_location()`` 惰性
     导入(自带 ``_imported`` 守卫),那时循环导入的各方都已初始化完成。
+
+    本函数会被每个 Registry 各调用一次(见文件末尾循环),插件 ``entry_point``
+    的加载结果按 ``entry_point.value`` 缓存,单个坏插件只告警一次,不随注册器
+    数量重复刷屏。
     """
     locations = []
     try:
         # 使用 .select() 方法替代已弃用的 .get() 方法
         for entry_point in entry_points().select(group='ais_bench.benchmark_plugins'):
+            pkg = _load_plugin_entry_point(entry_point)
+            if pkg is None:
+                continue
             try:
-                pkg = entry_point.load()
                 if _submodule_exists(pkg, module_dir):
                     locations.append(f'{pkg.__name__}.{module_dir}')
+                else:
+                    logger.debug(
+                        "AISBench plugin '%s' has no submodule '%s', skipped.",
+                        pkg.__name__, module_dir,
+                    )
             except Exception:
-                continue
-    except Exception:
-        pass
+                # ``_submodule_exists`` is a pure filesystem check; if it raises
+                # (e.g. a __path__ entry that vanished), treat the submodule as
+                # absent rather than escalating to a discovery failure.
+                logger.debug(
+                    "Submodule check for plugin '%s'/'%s' raised, skipped.",
+                    getattr(pkg, '__name__', entry_point.name), module_dir,
+                    exc_info=True,
+                )
+    except Exception as exc:
+        logger.warning(
+            "Failed to discover AISBench plugin entry points: %s; "
+            "plugin modules may be unavailable.",
+            exc,
+        )
     return locations
+
+
+def _load_plugin_entry_point(entry_point):
+    """加载一个插件 entry point,失败时告警一次并缓存结果。
+
+    返回加载到的模块对象;加载失败返回 ``None``。按 ``entry_point.value`` 缓存,
+    使单个坏插件在被多个 Registry 探测时只产生一条 warning(及其 debug 级
+    traceback),不随注册器数量重复。
+    """
+    key = entry_point.value
+    cached = _plugin_load_cache.get(key)
+    if cached is _LOAD_FAILED:
+        return None
+    if cached is not None:
+        return cached
+    try:
+        pkg = entry_point.load()
+    except Exception as exc:
+        logger.warning(
+            "Failed to load AISBench plugin entry point '%s' (%s): %s; "
+            "modules provided by this plugin will be unavailable.",
+            entry_point.name, entry_point.value, exc,
+        )
+        logger.debug(
+            "AISBench plugin entry point '%s' load failed", entry_point.name,
+            exc_info=True,
+        )
+        _plugin_load_cache[key] = _LOAD_FAILED
+        return None
+    _plugin_load_cache[key] = pkg
+    return pkg
 
 
 class Registry(OriginalRegistry):
