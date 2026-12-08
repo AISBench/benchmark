@@ -9,7 +9,10 @@ from typing import Dict
 from ais_bench.benchmark.models import VLLMCustomAPI
 from ais_bench.benchmark.models.api_models import base_api
 from ais_bench.benchmark.models.output import Output
+from ais_bench.benchmark.openicl.icl_inferencer.output_handler.ppl_inferencer_output_handler import PPLRequestOutput
 from ais_bench.benchmark.utils.prompt import PromptList
+from ais_bench.benchmark.utils.logging.error_codes import MODEL_CODES
+from ais_bench.benchmark.utils.logging.exceptions import AISBenchValueError
 
 
 class TestVLLMCustomAPI(unittest.TestCase):
@@ -147,6 +150,44 @@ class TestVLLMCustomAPI(unittest.TestCase):
 
         # 验证stream选项是否正确设置
         self.assertTrue(request_body["stream"])
+
+    async def test_get_request_body_max_out_len_non_positive(self):
+        """测试max_out_len <= 0抛出AISBenchValueError(MODEL-PARM-006)，避免把非正值透传给服务端"""
+        model = VLLMCustomAPI(**self.default_kwargs)
+        output = Output()
+
+        # 测试max_out_len = 0 / -1：锁住 error code，避免后续被改成别的码或 UNKNOWN_ERROR
+        for bad in (0, -1):
+            with self.assertRaises(AISBenchValueError) as ctx:
+                await model.get_request_body("test prompt", bad, output)
+            self.assertEqual(ctx.exception.error_code_str, MODEL_CODES.INVALID_MAX_OUT_LEN.full_code)
+
+    async def test_get_ppl_request_body_max_out_len_non_positive(self):
+        """PPL 路径同样要抛 AISBenchValueError 而非在 .update() 上 AttributeError（issue #619 主诉另一半）"""
+        model = VLLMCustomAPI(**self.default_kwargs)
+        output = PPLRequestOutput()
+
+        with self.assertRaises(AISBenchValueError) as ctx:
+            await model.get_ppl_request_body("test prompt", 0, output)
+        self.assertEqual(ctx.exception.error_code_str, MODEL_CODES.INVALID_MAX_OUT_LEN.full_code)
+
+    async def test_get_request_body_max_out_len_string_coerced(self):
+        """字符串来源(CSV custom dataset)的 max_out_len 数字应被兼容，非数字抛 AISBenchValueError 而非 TypeError"""
+        model = VLLMCustomAPI(**self.default_kwargs)
+        output = Output()
+
+        # 字符串数字应正常工作(CSV 分支读成 str 的存量用法)
+        request_body = await model.get_request_body("test prompt", "512", output)
+        self.assertEqual(request_body["max_tokens"], "512")
+
+        # 非数字字符串应抛 AISBenchValueError(MODEL-PARM-006)，不是裸 TypeError
+        with self.assertRaises(AISBenchValueError) as ctx:
+            await model.get_request_body("test prompt", "abc", output)
+        self.assertEqual(ctx.exception.error_code_str, MODEL_CODES.INVALID_MAX_OUT_LEN.full_code)
+        # 字符串非正数同样拒绝
+        with self.assertRaises(AISBenchValueError) as ctx:
+            await model.get_request_body("test prompt", "0", output)
+        self.assertEqual(ctx.exception.error_code_str, MODEL_CODES.INVALID_MAX_OUT_LEN.full_code)
 
     async def test_parse_text_response(self):
         """测试parse_text_response方法"""
@@ -313,6 +354,15 @@ class TestVLLMCustomAPI(unittest.TestCase):
 
     def test_get_request_body_stream_enabled_wrapper(self):
         self.run_async_test(self.test_get_request_body_stream_enabled())
+
+    def test_get_request_body_max_out_len_non_positive_wrapper(self):
+        self.run_async_test(self.test_get_request_body_max_out_len_non_positive())
+
+    def test_get_request_body_max_out_len_string_coerced_wrapper(self):
+        self.run_async_test(self.test_get_request_body_max_out_len_string_coerced())
+
+    def test_get_ppl_request_body_max_out_len_non_positive_wrapper(self):
+        self.run_async_test(self.test_get_ppl_request_body_max_out_len_non_positive())
 
     def test_parse_text_response_wrapper(self):
         self.run_async_test(self.test_parse_text_response())
