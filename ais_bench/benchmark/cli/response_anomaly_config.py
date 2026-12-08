@@ -394,13 +394,14 @@ class ResponseAnomalyConfigurator:
         generation_kwargs['top_logprobs'] = RESPONSE_ANOMALY_TOP_LOGPROBS
         generation_kwargs['response_anomaly_enabled'] = True
 
-    @staticmethod
-    def _is_supported_response_anomaly_model(model_cfg: dict) -> bool:
+    def _is_supported_response_anomaly_model(self, model_cfg: dict) -> bool:
         """Only chat backends returning token ids + top-k logprobs are allowed."""
         model_type = model_cfg.get('type')
         if isinstance(model_type, str):
-            model_type_name = model_type.rsplit('.', 1)[-1]
-            return model_type_name in RESPONSE_ANOMALY_SUPPORTED_MODEL_NAMES
+            return (
+                self._cfg_type_name(model_type)
+                in RESPONSE_ANOMALY_SUPPORTED_MODEL_NAMES
+            )
         if not isinstance(model_type, type):
             return False
         from ais_bench.benchmark.models.api_models.vllm_custom_api_chat import (

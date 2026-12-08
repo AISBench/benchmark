@@ -1286,7 +1286,7 @@ class TestConfigManager(unittest.TestCase):
             'models': [
                 self._service_model(
                     type='ais_bench.benchmark.models.api_models.'
-                    'triton_api.TritonAPI'
+                    'triton_api.TritonCustomAPI'
                 )
             ],
             'datasets': [{'abbr': 'dataset'}],
