@@ -3,9 +3,13 @@ import json
 import os
 import tempfile
 import time
+from pathlib import Path
 from unittest.mock import patch, MagicMock, mock_open, call
 import multiprocessing
 import numpy as np
+from tokenizers import Tokenizer
+from tokenizers.models import WordLevel
+from transformers import PreTrainedTokenizerFast
 
 from ais_bench.benchmark.summarizers.default_perf import (
     DefaultPerfSummarizer,
@@ -235,6 +239,38 @@ class TestDefaultPerfSummarizer(unittest.TestCase):
 
         with self.assertRaises(FileMatchError):
             summarizer._load_details_perf_data(self.model_cfg, [self.dataset_cfg])
+
+    def test_load_details_perf_data_keeps_success_flags_aligned(self):
+        with tempfile.TemporaryDirectory() as work_dir:
+            root = Path(work_dir)
+            tokenizer = Tokenizer(WordLevel({"[UNK]": 0}, unk_token="[UNK]"))
+            tokenizer_path = root / "tokenizer"
+            PreTrainedTokenizerFast(tokenizer_object=tokenizer, unk_token="[UNK]").save_pretrained(tokenizer_path)
+
+            self.config["work_dir"] = work_dir
+            model_cfg = dict(self.model_cfg, abbr="test_model", path=str(tokenizer_path))
+            details_dir = root / "performances" / "test_model"
+            db_dir = details_dir / "db_data"
+            db_dir.mkdir(parents=True)
+            (db_dir / "perf.db").touch()
+            request = {
+                "db_name": "perf.db", "success": True, "input": "prompt", "prediction": "response",
+                "input_tokens": 5, "output_tokens": 1,
+            }
+            records = [
+                dict(request, id=1, time_points=[1.0, 1.5]),
+                {"db_name": "perf.db", "id": 2, "success": False},
+                dict(request, id=3, time_points=[2.0, 2.5]),
+            ]
+            (details_dir / "test_ds_details.jsonl").write_text(
+                "".join(json.dumps(row) + "\n" for row in records), encoding="utf-8"
+            )
+
+            summarizer = DefaultPerfSummarizer(self.config, self.calculator_cfg)
+            details = summarizer._load_details_perf_data(model_cfg, [self.dataset_cfg])
+
+        self.assertEqual(details["id"], [1, 3])
+        self.assertEqual(details["success"], [True, True, False])
 
     def test_load_csv_to_table(self):
         """测试加载CSV文件到表格"""

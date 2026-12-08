@@ -305,10 +305,16 @@ class DefaultPerfSummarizer:
             event.set()
             monitor_progress.join()
 
+            failed_requests = 0
             for perf_data in manager_list:
+                if not perf_data["success"]:
+                    failed_requests += 1
+                    continue
                 for key, value in perf_data.items():
                     details_perf_datas[key].append(value)
 
+        # Keep success flags aligned with timed rows and retain untimed failures for overall totals.
+        details_perf_datas["success"].extend([False] * failed_requests)
         lens = {
             key: len(value)
             for key, value in details_perf_datas.items()
