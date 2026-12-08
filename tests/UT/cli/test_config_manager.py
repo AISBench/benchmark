@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
-from mmengine.config import Config
+from mmengine.config import Config, ConfigDict
 
 from ais_bench.benchmark.cli.config_manager import (
     CustomConfigChecker,
@@ -1230,6 +1230,72 @@ class TestConfigManager(unittest.TestCase):
                 'rows_per_shard': 2000,
             },
         )
+
+    def test_response_anomaly_injects_request_kwargs_without_generation_kwargs(self):
+        """模型配置省略 generation_kwargs 时，注入仍需写回模型配置。
+
+        mmengine 的 ConfigDict.setdefault 返回传入的裸 dict，而写入的是另一个
+        转换后的对象，因此必须从 model_cfg 重新取值（issue #763）。
+        """
+        self.args.mode = 'all'
+        self.args.response_anomaly = True
+        config_manager = ConfigManager(self.args)
+        model = ConfigDict(self._service_model())
+        model.pop('generation_kwargs')
+        config_manager.cfg = {
+            'models': [model],
+            'datasets': [{'abbr': 'dataset'}],
+            'cli_args': {},
+        }
+
+        config_manager._init_response_anomaly_config()
+
+        generation_kwargs = config_manager.cfg['models'][0]['generation_kwargs']
+        self.assertIsInstance(generation_kwargs, dict)
+        self.assertTrue(generation_kwargs['logprobs'])
+        self.assertEqual(generation_kwargs['top_logprobs'], 20)
+        self.assertTrue(generation_kwargs['response_anomaly_enabled'])
+
+    def test_response_anomaly_accepts_full_path_model_type(self):
+        """配置快照中的 type 为完整类路径时仍识别为受支持模型（issue #763）。"""
+        self.args.mode = 'all'
+        self.args.response_anomaly = True
+        config_manager = ConfigManager(self.args)
+        config_manager.cfg = {
+            'models': [
+                self._service_model(
+                    type='ais_bench.benchmark.models.api_models.'
+                    'vllm_custom_api_chat.VLLMCustomAPIChat'
+                )
+            ],
+            'datasets': [{'abbr': 'dataset'}],
+            'cli_args': {},
+        }
+
+        config_manager._init_response_anomaly_config()
+
+        generation_kwargs = config_manager.cfg['models'][0]['generation_kwargs']
+        self.assertTrue(generation_kwargs['response_anomaly_enabled'])
+
+    def test_response_anomaly_rejects_unsupported_full_path_model_type(self):
+        """非受支持模型的完整类路径仍需被拒绝，避免短名归一化放宽校验。"""
+        self.args.mode = 'all'
+        self.args.response_anomaly = True
+        config_manager = ConfigManager(self.args)
+        config_manager.cfg = {
+            'models': [
+                self._service_model(
+                    type='ais_bench.benchmark.models.api_models.'
+                    'triton_api.TritonCustomAPI'
+                )
+            ],
+            'datasets': [{'abbr': 'dataset'}],
+            'cli_args': {},
+        }
+
+        with self.assertRaises(AISBenchConfigError) as ctx:
+            config_manager._init_response_anomaly_config()
+        self.assertIn('not supported for model', str(ctx.exception))
 
     def test_response_anomaly_injects_payload_storage_into_service_models(self):
         """work_dir 初始化后，为 service 模型注入 payload 运行时配置。"""
