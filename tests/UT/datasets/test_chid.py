@@ -18,7 +18,10 @@ class TestCHIDDataset(unittest.TestCase):
         source = Dataset.from_list([
             {
                 'content': '他说话总是#idiom#，让人信服。',
-                'candidates': ['言之凿凿', '天马行空', '循规蹈矩'],
+                'candidates': [
+                    '言之凿凿', '天马行空', '循规蹈矩', '水到渠成', '画龙点睛',
+                    '掩耳盗铃', '刻舟求剑'
+                ],
             }
         ])
         with patch(f'{MODULE}.get_data_path',
@@ -29,9 +32,13 @@ class TestCHIDDataset(unittest.TestCase):
         mock_get_path.assert_called_once_with('chid.json', local_mode=True)
         mock_load_dataset.assert_called_once_with(path='json', data_files='/resolved/chid.json')
         row = result[0]
-        self.assertEqual(row['content0'], '他说话总是言之凿凿，让人信服。')
-        self.assertEqual(row['content1'], '他说话总是天马行空，让人信服。')
-        self.assertEqual(row['content2'], '他说话总是循规蹈矩，让人信服。')
+        candidates = [
+            '言之凿凿', '天马行空', '循规蹈矩', '水到渠成', '画龙点睛',
+            '掩耳盗铃', '刻舟求剑'
+        ]
+        for i, candidate in enumerate(candidates):
+            with self.subTest(candidate_index=i):
+                self.assertEqual(row[f'content{i}'], f'他说话总是{candidate}，让人信服。')
 
     def test_load_without_data_files_passes_kwargs_through(self):
         source = Dataset.from_list([

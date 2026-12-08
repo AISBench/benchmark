@@ -17,12 +17,12 @@ class TestCluewscDataset(unittest.TestCase):
     def test_load_replaces_pronoun_and_maps_labels(self):
         source = Dataset.from_list([
             {
-                'text': '张三说他赢了',
+                'text': '他和他都在',
                 'label': 'true',
                 'target': {
                     'span1_text': '张三',
                     'span2_text': '他',
-                    'span2_index': 3,
+                    'span2_index': 2,
                 },
             },
             {
@@ -42,7 +42,7 @@ class TestCluewscDataset(unittest.TestCase):
 
         mock_get_path.assert_called_once_with('cluewsc.json', local_mode=True)
         mock_load_dataset.assert_called_once_with(path='json', data_files='/resolved/cluewsc.json')
-        self.assertEqual(result[0]['new_text'], '张三说张三赢了')
+        self.assertEqual(result[0]['new_text'], '他和张三都在')
         self.assertEqual(result[0]['answer'], 1)
         self.assertEqual(result[0]['span1'], '张三')
         self.assertEqual(result[0]['span2'], '他')
