@@ -3,6 +3,7 @@ import json
 import asyncio
 from concurrent.futures import Future
 import multiprocessing as mp
+import threading
 import time
 import unittest
 from unittest import mock
@@ -520,12 +521,43 @@ class TestPrefillConcurrency(unittest.TestCase):
             model.session.post.return_value = _make_stream_context(
                 [b'data: {"chunk": "first"}\n\n']
             )
-            model.parse_stream_response = mock.AsyncMock(
-                side_effect=RuntimeError("parse failed")
-            )
+
+            async def parse_failed(data, output):
+                self.assertEqual(shared_limiter.inflight.value, 1)
+                raise RuntimeError("parse failed")
+
+            model.parse_stream_response = parse_failed
             try:
                 with self.assertRaisesRegex(RuntimeError, "parse failed"):
                     await model.stream_infer({}, Output())
+                self._assert_permit_available(shared_limiter)
+            finally:
+                limiter.close()
+
+        asyncio.run(run())
+
+    def test_invalid_json_is_checked_before_permit_release(self):
+        async def run():
+            shared_limiter = SharedPrefillLimiter(1)
+            limiter = AsyncPrefillLimiter(shared_limiter)
+            model = self._make_model()
+            model.set_prefill_limiter(limiter)
+            model.session.post.return_value = _make_stream_context(
+                [b"data: invalid json\n\n"]
+            )
+            original_loads = json.loads
+
+            def load_while_held(chunk):
+                self.assertEqual(shared_limiter.inflight.value, 1)
+                return original_loads(chunk)
+
+            try:
+                with mock.patch(
+                    "ais_bench.benchmark.models.api_models.base_api.json.loads",
+                    side_effect=load_while_held,
+                ):
+                    with self.assertRaises(AISBenchValueError):
+                        await model.stream_infer({}, Output())
                 self._assert_permit_available(shared_limiter)
             finally:
                 limiter.close()
@@ -576,8 +608,9 @@ class TestPrefillConcurrency(unittest.TestCase):
             response = context.__aenter__.return_value
 
             async def content():
-                yield b'data: {"chunk": "first"}\n\n'
+                yield b"data: {}\n\n"
                 await decode_continue.wait()
+                yield b'data: {"chunk": "first"}\n\n'
                 yield b"data: [DONE]\n\n"
 
             response.content = content()
@@ -606,6 +639,67 @@ class TestPrefillConcurrency(unittest.TestCase):
                 if not request_task.done():
                     request_task.cancel()
                 await asyncio.gather(request_task, return_exceptions=True)
+                limiter.close()
+
+        asyncio.run(run())
+
+    def test_waiting_coroutines_share_one_executor_slot(self):
+        async def run():
+            shared_limiter = SharedPrefillLimiter(1)
+            limiter = AsyncPrefillLimiter(shared_limiter)
+            leases = [PrefillLease(shared_limiter) for _ in range(2)]
+            tasks = []
+            self.assertTrue(shared_limiter.semaphore.acquire(timeout=0))
+            released = False
+            active_jobs = 0
+            max_active_jobs = 0
+            active_lock = threading.Lock()
+            original_submit = limiter.executor.submit
+
+            def tracked_submit(*args, **kwargs):
+                nonlocal active_jobs, max_active_jobs
+                with active_lock:
+                    active_jobs += 1
+                    max_active_jobs = max(max_active_jobs, active_jobs)
+                job = original_submit(*args, **kwargs)
+
+                def on_done(_):
+                    nonlocal active_jobs
+                    with active_lock:
+                        active_jobs -= 1
+
+                job.add_done_callback(on_done)
+                return job
+
+            try:
+                with mock.patch.object(
+                    limiter.executor,
+                    "submit",
+                    side_effect=tracked_submit,
+                ):
+                    tasks = [
+                        asyncio.create_task(limiter.acquire(lease))
+                        for lease in leases
+                    ]
+                    await asyncio.sleep(0.25)
+                    self.assertEqual(max_active_jobs, 1)
+                    shared_limiter.semaphore.release()
+                    released = True
+                    await asyncio.wait_for(tasks[0], timeout=1)
+                    leases[0].release()
+                    await asyncio.wait_for(tasks[1], timeout=1)
+                for lease in leases:
+                    lease.release()
+                self._assert_permit_available(shared_limiter)
+            finally:
+                if not released:
+                    shared_limiter.semaphore.release()
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                for lease in leases:
+                    lease.release()
                 limiter.close()
 
         asyncio.run(run())

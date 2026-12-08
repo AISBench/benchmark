@@ -92,33 +92,36 @@ class AsyncPrefillLimiter:
     def __init__(self, shared_limiter: SharedPrefillLimiter):
         self.shared = shared_limiter
         self.executor = ThreadPoolExecutor(max_workers=1)
+        self._acquire_lock = asyncio.Lock()
 
     async def acquire(self, lease: PrefillLease):
         wait_start = time.perf_counter()
         with self.shared.waiting.get_lock():
             self.shared.waiting.value += 1
         try:
-            while True:
-                acquire_once = functools.partial(
-                    self.shared.semaphore.acquire, timeout=0.1
-                )
-                job = self.executor.submit(acquire_once)
-                try:
-                    acquired = await asyncio.wrap_future(job)
-                except asyncio.CancelledError:
-                    job.add_done_callback(self._release_if_acquired)
-                    raise
-                if not acquired:
-                    continue
-                lease.held = True
-                lease.wait_time = time.perf_counter() - wait_start
-                with self.shared.inflight.get_lock():
-                    self.shared.inflight.value += 1
-                    self.shared.max_inflight.value = max(
-                        self.shared.max_inflight.value,
-                        self.shared.inflight.value,
+            # Only one coroutine submits blocking work to the single-thread executor.
+            async with self._acquire_lock:
+                while True:
+                    acquire_once = functools.partial(
+                        self.shared.semaphore.acquire, timeout=0.1
                     )
-                return
+                    job = self.executor.submit(acquire_once)
+                    try:
+                        acquired = await asyncio.wrap_future(job)
+                    except asyncio.CancelledError:
+                        job.add_done_callback(self._release_if_acquired)
+                        raise
+                    if not acquired:
+                        continue
+                    lease.held = True
+                    lease.wait_time = time.perf_counter() - wait_start
+                    with self.shared.inflight.get_lock():
+                        self.shared.inflight.value += 1
+                        self.shared.max_inflight.value = max(
+                            self.shared.max_inflight.value,
+                            self.shared.inflight.value,
+                        )
+                    return
         finally:
             with self.shared.waiting.get_lock():
                 self.shared.waiting.value -= 1
@@ -564,6 +567,7 @@ class BaseAPIModel(BaseModel):
         self.prefill_limiter = limiter
 
     async def stream_infer(self, request_body: dict, output: Output):
+        # Stream-only: the first valid event ends Prefill; Decode is permit-free.
         lease = PrefillLease(
             self.prefill_limiter.shared if self.prefill_limiter else None
         )
@@ -589,7 +593,6 @@ class BaseAPIModel(BaseModel):
                         if chunk == "[DONE]":
                             break
                         await output.record_time_point()
-                        lease.release()
                         try:
                             data = json.loads(chunk)
                         except json.JSONDecodeError as e:
@@ -600,6 +603,8 @@ class BaseAPIModel(BaseModel):
                                 f"Unexpected response format. Please check 'error_info' in ***_failed.jsonl for more information.",
                             )
                         await self.parse_stream_response(data, output)
+                        # Some backends expose content only in a later event.
+                        lease.release()
                         self._accumulate_response_anomaly_payload(data, output)
                     output.success = True
                 else:

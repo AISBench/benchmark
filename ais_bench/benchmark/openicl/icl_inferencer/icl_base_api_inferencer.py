@@ -111,9 +111,14 @@ class BaseApiInferencer(BaseInferencer):
             self.model.set_prefill_limiter(self.async_prefill_limiter)
 
     def _close_prefill_limiter(self):
-        if self.async_prefill_limiter is not None:
-            self.async_prefill_limiter.close()
+        limiter = self.async_prefill_limiter
+        if limiter is None:
+            return
+        try:
+            self.model.set_prefill_limiter(None)
+        finally:
             self.async_prefill_limiter = None
+            limiter.close()
 
     def _monitor_status_thread(
         self,
@@ -506,7 +511,7 @@ class BaseApiInferencer(BaseInferencer):
                     data = await self.wait_get_data(async_queue, stop_event)
                 else:
                     data = await self.wait_get_data(async_queue, stop_event)
-                    if data:
+                    if data and self.async_prefill_limiter is None:
                         await asyncio.sleep(BLOCK_INTERVAL)
 
                 if data is None:

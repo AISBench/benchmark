@@ -443,57 +443,60 @@ class OpenICLApiInferTask(BaseTask):
             data_list: Data list to warm up
         """
         warm_up_inferencer: BaseApiInferencer = ICL_INFERENCERS.build(self.inferencer_cfg)
-        if self.warmup_size > 0 and getattr(self, "prefill_limiter", None) is not None:
-            warmup_limiter = SharedPrefillLimiter(self.prefill_concurrency)
-            warm_up_inferencer.set_config(
-                ApiInferencerConfig(
-                    global_index=warm_up_inferencer.global_index,
-                    global_lock=warm_up_inferencer.global_lock,
-                    prefill_limiter=warmup_limiter,
+        try:
+            if self.warmup_size > 0 and getattr(self, "prefill_limiter", None) is not None:
+                warmup_limiter = SharedPrefillLimiter(self.prefill_concurrency)
+                warm_up_inferencer.set_config(
+                    ApiInferencerConfig(
+                        global_index=warm_up_inferencer.global_index,
+                        global_lock=warm_up_inferencer.global_lock,
+                        prefill_limiter=warmup_limiter,
+                    )
                 )
-            )
-        # warmup
-        if self.warmup_size > 0:
-            task_state_manager.update_task_state({"status": "warmup"})
-            self.logger.info(f"Start warmup, run with concurrency: {self.concurrency}")
-            warmup_results = asyncio.run(
-                warm_up_inferencer.warmup(data_list, self.warmup_size, self.concurrency)
-            )
+            # warmup
+            if self.warmup_size > 0:
+                task_state_manager.update_task_state({"status": "warmup"})
+                self.logger.info(f"Start warmup, run with concurrency: {self.concurrency}")
+                warmup_results = asyncio.run(
+                    warm_up_inferencer.warmup(data_list, self.warmup_size, self.concurrency)
+                )
 
-            task_state_manager.update_task_state(
-                {
-                    "status": "warmup finished",
-                    "other_kwargs": {
-                        "Total Count": self.warmup_size,
-                        "Success Count": warmup_results["success"],
-                        "Failed Count": warmup_results["failed"],
-                        "Failed Reasons": dict(warmup_results["failed_reasons"]),
-                    },
-                })
-            if self.debug:
-                warm_up_log = f"Warmup finished "
-                warm_up_log += f"Total Count: {self.warmup_size} "
-                warm_up_log += f"Success Count: {warmup_results['success']} "
-                warm_up_log += f"Failed Count: {warmup_results['failed']} "
-                if warmup_results['failed'] > 0:
-                    failed_reasons = warmup_results['failed_reasons']
-                    if failed_reasons:
-                        table_str = format_dict_as_table(
-                            failed_reasons,
-                            title="Failed Reasons:",
-                            key_column_name="Failed Reason",
-                            value_column_name="Count",
-                        )
-                        warm_up_log += "\n" + table_str
-                self.logger.info(warm_up_log)
-            if warmup_results["success"] == 0:
-                task_state_manager.update_task_state({"status": "Warmup failed"})
-                raise AISBenchRuntimeError(
-                    TINFER_CODES.WARMUP_FAILED,
-                    f"Exit task because all warmup requests failed, failed reasons: {dict(warmup_results['failed_reasons'])}"
-                )
-        else:
-            self.logger.info(f"Warmup size is 0, skip...")
+                task_state_manager.update_task_state(
+                    {
+                        "status": "warmup finished",
+                        "other_kwargs": {
+                            "Total Count": self.warmup_size,
+                            "Success Count": warmup_results["success"],
+                            "Failed Count": warmup_results["failed"],
+                            "Failed Reasons": dict(warmup_results["failed_reasons"]),
+                        },
+                    })
+                if self.debug:
+                    warm_up_log = f"Warmup finished "
+                    warm_up_log += f"Total Count: {self.warmup_size} "
+                    warm_up_log += f"Success Count: {warmup_results['success']} "
+                    warm_up_log += f"Failed Count: {warmup_results['failed']} "
+                    if warmup_results['failed'] > 0:
+                        failed_reasons = warmup_results['failed_reasons']
+                        if failed_reasons:
+                            table_str = format_dict_as_table(
+                                failed_reasons,
+                                title="Failed Reasons:",
+                                key_column_name="Failed Reason",
+                                value_column_name="Count",
+                            )
+                            warm_up_log += "\n" + table_str
+                    self.logger.info(warm_up_log)
+                if warmup_results["success"] == 0:
+                    task_state_manager.update_task_state({"status": "Warmup failed"})
+                    raise AISBenchRuntimeError(
+                        TINFER_CODES.WARMUP_FAILED,
+                        f"Exit task because all warmup requests failed, failed reasons: {dict(warmup_results['failed_reasons'])}"
+                    )
+            else:
+                self.logger.info(f"Warmup size is 0, skip...")
+        finally:
+            warm_up_inferencer._close_prefill_limiter()
 
     def run(self, task_state_manager: TaskStateManager):
         self.logger.info(f"Task [{task_abbr_from_cfg(self.cfg)}]")

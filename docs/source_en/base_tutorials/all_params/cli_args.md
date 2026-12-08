@@ -49,7 +49,7 @@ These arguments apply only to service-oriented inference backends whose model co
 > ⚠️ **Coverage Notes**:
 > - For each executed model config with `attr="service"`, an explicitly specified parameter overrides the corresponding field (effective across multiple service-model tasks in the same command).
 > - For local model configs (`attr="local"`), all explicitly specified API model arguments are ignored and a warning identifies the ignored arguments.
-> - Only fields **already present** in a service model config are overridden; no new keys are added (so model classes that do not support a given field do not receive unexpected keywords, preserving backward compatibility).
+> - Only fields **already present** in a service model config are overridden; no new keys are added (so model classes that do not support a given field do not receive unexpected keywords, preserving backward compatibility). `--prefill-concurrency` is the exception: its default value is `0`, and it can be added to service model configs that do not explicitly declare it.
 > - Parameters not explicitly specified are ignored (default `None`), keeping the original values in the config files.
 > - The model-name field is written to `model` or `model_name` depending on the model `type` constructor signature: VLLM classes use `model`, Triton uses `model_name`; when the type accepts neither (e.g. MindIE, TGI), a warning is printed and the value is skipped.
 
@@ -58,6 +58,7 @@ These arguments apply only to service-oriented inference backends whose model co
 | `--path` | Overrides the `path` field (Tokenizer/model vocabulary path) | `--path /weight/Qwen` |
 | `--model-name` | Overrides the model name, written to `model` or `model_name` based on the model `type` (VLLM→`model`, Triton→`model_name`; warning+skip for MindIE/TGI) | `--model-name Qwen` |
 | `--request-rate` | Overrides `request_rate` (request sending rate) | `--request-rate 10` |
+| `--prefill-concurrency` | Sets the global Prefill concurrency limit across all workers; requires `stream=True`; `0` disables it. Timestamp, Prefill, and `request_rate`/`traffic_cfg` scheduling modes are mutually exclusive | `--prefill-concurrency 8` |
 | `--retry` | Overrides `retry` (max retries per request) | `--retry 3` |
 | `--api-key` | Overrides `api_key` (custom API key) | `--api-key sk-xxx` |
 | `--host-ip` | Overrides `host_ip` (inference service IP) | `--host-ip 127.0.0.1` |

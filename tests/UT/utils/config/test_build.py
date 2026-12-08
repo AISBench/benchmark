@@ -130,6 +130,51 @@ class TestConfigBuildUtilities(unittest.TestCase):
                 "prefill_concurrency": 1,
             }))
 
+    def test_prefill_uses_model_stream_default(self):
+        from ais_bench.benchmark.models.api_models.mindie_stream_api import MindieStreamApi
+        from ais_bench.benchmark.utils.config.build import validate_prefill_schedule
+
+        validate_prefill_schedule(ConfigDict({
+            "type": MindieStreamApi,
+            "prefill_concurrency": 1,
+        }))
+
+        with patch(
+            "ais_bench.benchmark.utils.config.build.MODELS.get",
+            return_value=MindieStreamApi,
+        ) as mock_get:
+            validate_prefill_schedule(ConfigDict({
+                "type": "ais_bench.benchmark.models.api_models.mindie_stream_api.MindieStreamApi",
+                "prefill_concurrency": 1,
+            }))
+            mock_get.assert_called_once_with(
+                "ais_bench.benchmark.models.api_models.mindie_stream_api.MindieStreamApi"
+            )
+
+        with self.assertRaisesRegex(AISBenchConfigError, "requires stream=True"):
+            validate_prefill_schedule(ConfigDict({
+                "type": MindieStreamApi,
+                "stream": False,
+                "prefill_concurrency": 1,
+            }))
+
+        class NonStreamModel:
+            def __init__(self, stream=False):
+                pass
+
+        with self.assertRaisesRegex(AISBenchConfigError, "requires stream=True"):
+            validate_prefill_schedule(ConfigDict({
+                "type": NonStreamModel,
+                "prefill_concurrency": 1,
+            }))
+
+        with patch("ais_bench.benchmark.utils.config.build.MODELS.get") as mock_get:
+            validate_prefill_schedule(ConfigDict({
+                "type": "model.Type",
+                "prefill_concurrency": 0,
+            }))
+            mock_get.assert_not_called()
+
     def test_schedule_mode_conflicts(self):
         conflict_cases = [
             {"use_timestamp": True, "prefill_concurrency": 1},

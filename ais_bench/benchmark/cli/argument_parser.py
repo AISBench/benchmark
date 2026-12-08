@@ -64,9 +64,8 @@ class ArgumentParser():
         )
         parser.add_argument(
             '--dry-run',
-            help='Dry run mode, in which the scheduler will not '
-            'actually run the tasks, but only print the commands '
-            'to run',
+            help='Dry run mode: validate and dump the configuration '
+            'without running tasks or sending requests',
             action='store_true',
             default=False
         )
