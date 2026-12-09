@@ -12,6 +12,7 @@ from ais_bench.benchmark.summarizers.default_perf import (
     DefaultPerfSummarizer,
     model_abbr_from_cfg_used_in_summarizer
 )
+from ais_bench.benchmark.utils.logging.error_codes import CALC_CODES
 from ais_bench.benchmark.utils.logging.exceptions import AISBenchDataContentError, FileMatchError
 from mmengine import ConfigDict
 
@@ -272,6 +273,38 @@ class TestDefaultPerfSummarizer(unittest.TestCase):
 
         self.assertEqual(details["id"], [1, 3])
         self.assertEqual(details["success"], [True, True, False])
+
+    def test_summarize_reports_no_successful_requests_when_all_fail(self):
+        from tokenizers import Tokenizer
+        from tokenizers.models import WordLevel
+        from transformers import PreTrainedTokenizerFast
+
+        with tempfile.TemporaryDirectory() as work_dir:
+            root = Path(work_dir)
+            tokenizer = Tokenizer(WordLevel({"[UNK]": 0}, unk_token="[UNK]"))
+            tokenizer_path = root / "tokenizer"
+            PreTrainedTokenizerFast(tokenizer_object=tokenizer, unk_token="[UNK]").save_pretrained(tokenizer_path)
+
+            self.config["work_dir"] = work_dir
+            self.config["models"] = [dict(self.model_cfg, abbr="test_model", path=str(tokenizer_path))]
+            details_dir = root / "performances" / "test_model"
+            db_dir = details_dir / "db_data"
+            db_dir.mkdir(parents=True)
+            (db_dir / "perf.db").touch()
+            records = [
+                {"db_name": "perf.db", "id": request_id, "success": False}
+                for request_id in (1, 2)
+            ]
+            (details_dir / "test_ds_details.jsonl").write_text(
+                "".join(json.dumps(row) + "\n" for row in records), encoding="utf-8"
+            )
+
+            summarizer = DefaultPerfSummarizer(self.config, self.calculator_cfg)
+            with self.assertRaises(AISBenchDataContentError) as error:
+                summarizer.summarize()
+
+        self.assertEqual(error.exception.error_code_str, CALC_CODES.ALL_REQUEST_DATAS_INVALID.full_code)
+        self.assertIn("No successful requests", str(error.exception))
 
     def test_load_csv_to_table(self):
         """测试加载CSV文件到表格"""
