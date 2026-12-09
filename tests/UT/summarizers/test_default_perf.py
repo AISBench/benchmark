@@ -7,9 +7,6 @@ from pathlib import Path
 from unittest.mock import patch, MagicMock, mock_open, call
 import multiprocessing
 import numpy as np
-from tokenizers import Tokenizer
-from tokenizers.models import WordLevel
-from transformers import PreTrainedTokenizerFast
 
 from ais_bench.benchmark.summarizers.default_perf import (
     DefaultPerfSummarizer,
@@ -241,6 +238,10 @@ class TestDefaultPerfSummarizer(unittest.TestCase):
             summarizer._load_details_perf_data(self.model_cfg, [self.dataset_cfg])
 
     def test_load_details_perf_data_keeps_success_flags_aligned(self):
+        from tokenizers import Tokenizer
+        from tokenizers.models import WordLevel
+        from transformers import PreTrainedTokenizerFast
+
         with tempfile.TemporaryDirectory() as work_dir:
             root = Path(work_dir)
             tokenizer = Tokenizer(WordLevel({"[UNK]": 0}, unk_token="[UNK]"))
