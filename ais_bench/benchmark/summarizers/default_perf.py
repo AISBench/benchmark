@@ -28,7 +28,7 @@ from ais_bench.benchmark.utils.visualization import plot_sorted_request_timeline
 from ais_bench.benchmark.openicl.icl_inferencer.output_handler.db_utils import init_db, load_all_numpy_from_db
 
 from ais_bench.benchmark.utils.logging.exceptions import AISBenchDataContentError, FileMatchError
-from ais_bench.benchmark.utils.logging.error_codes import SUMM_CODES
+from ais_bench.benchmark.utils.logging.error_codes import CALC_CODES, SUMM_CODES
 from ais_bench.benchmark.utils.file.load_tokenizer import load_tokenizer, AISTokenizer
 from ais_bench.benchmark.utils.visualization.rps_distribution_plot import add_actual_rps_to_chart
 from ais_bench.benchmark.summarizers.perf_batch import aggregate_batch_perf
@@ -305,10 +305,23 @@ class DefaultPerfSummarizer:
             event.set()
             monitor_progress.join()
 
+            failed_requests = 0
             for perf_data in manager_list:
+                if not perf_data["success"]:
+                    failed_requests += 1
+                    continue
                 for key, value in perf_data.items():
                     details_perf_datas[key].append(value)
 
+        if failed_requests and not details_perf_datas:
+            raise AISBenchDataContentError(
+                CALC_CODES.ALL_REQUEST_DATAS_INVALID,
+                "No successful requests with valid timing data. Cannot calculate performance results. "
+                "Check the response logs and performance details.",
+            )
+
+        # Keep success flags aligned with timed rows and retain untimed failures for overall totals.
+        details_perf_datas["success"].extend([False] * failed_requests)
         lens = {
             key: len(value)
             for key, value in details_perf_datas.items()
