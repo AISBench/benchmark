@@ -1,8 +1,8 @@
-"""Regression tests for OCRBench V2 answer normalization.
+"""Regression tests for OCRBench V2 answer normalization and scoring.
 
-The ``normalize_answer_value`` helper lives in the lightweight
-``ocrbench_v2_utils`` module (no jieba/nltk/apted/zss deps) so these tests run
-in CI. The end-to-end ``vqa_evaluation*`` functions stay behind an availability
+The ``normalize_answer_value`` and ``vqa_score`` helpers live in the lightweight
+``ocrbench_v2_utils`` module (no jieba/nltk/apted/zss deps) so these tests run in
+CI. The end-to-end ``vqa_evaluation*`` functions stay behind an availability
 guard because they require the heavy dataset deps.
 """
 
@@ -13,7 +13,10 @@ try:
 except ImportError:
     np = None
 
-from ais_bench.benchmark.datasets.ocrbench_v2_utils import normalize_answer_value
+from ais_bench.benchmark.datasets.ocrbench_v2_utils import (
+    normalize_answer_value,
+    vqa_score,
+)
 
 try:
     from ais_bench.benchmark.datasets.ocrbench_v2 import (
@@ -47,9 +50,41 @@ class TestNormalizeAnswerValue(unittest.TestCase):
         self.assertEqual(normalize_answer_value("hello"), "hello")
 
 
+class TestVqaScore(unittest.TestCase):
+    """Pure scoring core — runs in CI (no heavy deps)."""
+
+    def test_empty_answer_scores_zero(self):
+        # The "" in predict trap: an empty answer must NOT score 1.
+        self.assertEqual(vqa_score("", "the answer is paris", split_sep=" ", max_items=5), 0)
+
+    def test_exact_substring_match_scores_one(self):
+        self.assertEqual(vqa_score("paris", "the answer is paris", split_sep=" ", max_items=5), 1)
+
+    def test_no_match_scores_zero(self):
+        self.assertEqual(vqa_score("london", "the answer is paris", split_sep=" ", max_items=5), 0)
+
+    def test_long_answer_uses_anls(self):
+        # >=5 items (split by space) takes the ANLS branch; a near match scores
+        # between 0 and 1, a far mismatch scores 0 (below threshold).
+        answer = "the quick brown fox jumps"
+        predict = "the quick brown fox jumps"
+        self.assertEqual(vqa_score(answer, predict, split_sep=" ", max_items=5), 1.0)
+        # A low-similarity prediction falls below the 0.5 ANLS threshold -> 0.
+        self.assertEqual(vqa_score(answer, "totally different text here", split_sep=" ", max_items=5), 0)
+
+    def test_cn_four_item_exact_match_scores_one(self):
+        # C-k-Y case: a 4-comma-item answer is an exact match -> 1.
+        s = "甲,乙,丙,丁"
+        self.assertEqual(vqa_score(s, s, split_sep=",", max_items=4), 1)
+
+    def test_cn_four_item_mismatch_scores_zero(self):
+        s = "甲,乙,丙,丁"
+        self.assertEqual(vqa_score(s, "戊,己,庚,辛", split_sep=",", max_items=4), 0)
+
+
 @unittest.skipUnless(OCRBENCH_AVAILABLE, "ocrbench_v2 optional deps not installed")
 class TestEmptyAnswerScoresZero(unittest.TestCase):
-    """None/NaN/empty answers must score 0, not 1 (the `"" in predict` trap)."""
+    """End-to-end: None/NaN/empty answers must score 0, not 1 (the `"" in predict` trap)."""
 
     def test_vqa_evaluation_none_answer(self):
         self.assertEqual(vqa_evaluation("the answer is paris", [None]), 0)
