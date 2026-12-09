@@ -1,47 +1,28 @@
 # SimpleQA Verified
+[中文](README.md) | English
+## Dataset Introduction
+SimpleQA Verified is Google's English factual question-answering dataset of 1,000 short-answer questions. This task uses the official `eval` split for evaluation and leaves the training split empty. The target model answers the original question directly, and a separate judge grades its response. The dataset card lists the data license as MIT.
 
-[中文](README.md)
+> 🔗 Dataset Homepage: [https://huggingface.co/datasets/google/simpleqa-verified](https://huggingface.co/datasets/google/simpleqa-verified)
 
-Google DeepMind / Google Research's 1,000-example English factuality benchmark. Official dataset: https://huggingface.co/datasets/google/simpleqa-verified , revision `0dc97e0d28d8233463e005cdc4475cc2a13ba2dc` (MIT according to its card). Keep the upstream attribution. Use the Verified subset, not the original SimpleQA collection.
-
-## Deploy
-
+## Dataset Deployment
+- Download the CSV file from the pinned revision of Google's dataset: [simpleqa_verified.csv](https://huggingface.co/datasets/google/simpleqa-verified/resolve/0dc97e0d28d8233463e005cdc4475cc2a13ba2dc/simpleqa_verified.csv).
+- From the tool root on Linux, deploy the file under the default dataset directory, `{tool_root_path}/ais_bench/datasets`.
 ```bash
-mkdir -p ais_bench/datasets/simpleqa_verified
-curl -L https://huggingface.co/datasets/google/simpleqa-verified/resolve/0dc97e0d28d8233463e005cdc4475cc2a13ba2dc/simpleqa_verified.csv -o ais_bench/datasets/simpleqa_verified/simpleqa_verified.csv
+cd ais_bench/datasets
+mkdir -p simpleqa_verified
+wget -O simpleqa_verified/simpleqa_verified.csv https://huggingface.co/datasets/google/simpleqa-verified/resolve/0dc97e0d28d8233463e005cdc4475cc2a13ba2dc/simpleqa_verified.csv
 ```
+- From `{tool_root_path}/ais_bench/datasets`, run `tree simpleqa_verified/` to check the directory structure.
+    ```
+    simpleqa_verified/
+    └── simpleqa_verified.csv
+    ```
+- A local CSV or JSONL path can also be set in the configuration. Each record requires a unique `original_index` and nonempty `problem` and `answer` strings. Additional metadata is preserved.
 
-```text
-ais_bench/datasets/simpleqa_verified/
-└── simpleqa_verified.csv
-```
+## Available Dataset Tasks
+| Task Name | Introduction | Evaluation Metric | Few-Shot | Prompt Format | Import Statement | Corresponding Source Code File Path |
+| --- | --- | --- | --- | --- | --- | --- |
+| simpleqa_verified_gen_0_shot_chat | Generate short factual answers and grade them with an LLM judge | accuracy, accuracy_given_attempted, f1 | 0-shot | Chat format | `from ais_bench.benchmark.configs.datasets.simpleqa_verified.simpleqa_verified_gen_0_shot_chat import simpleqa_verified_datasets as datasets` | [simpleqa_verified_gen_0_shot_chat.py](simpleqa_verified_gen_0_shot_chat.py) |
 
-Alternatively deploy the same version downloaded from ModelScope, or set a local CSV/JSONL path. Records must be objects. problem/answer are nonempty strings; original_index is a nonempty string or integer, excluding booleans. IDs are stripped and checked for duplicates; metadata is preserved. The official eval split maps to test with an empty train split. No tools, retrieval or few-shot examples are used.
-
-| Task | Metrics | Shot / Prompt | Dataset class | Config |
-|---|---|---|---|---|
-| simpleqa_verified_gen_0_shot_chat | accuracy / F1, 0–1 | 0-shot, original question in chat | SimpleQAVerifiedDataset | [Config](simpleqa_verified_gen_0_shot_chat.py) |
-
-## Run
-
-Configure the target model and the independent `judge_infer_cfg.judge_model` service. GPT-4.1 is the official judge; localhost:8005 is a placeholder, not an included service. Do not commit credentials.
-
-```bash
-ais_bench --models vllm_api_general_chat --datasets simpleqa_verified_gen_0_shot_chat --num-prompts 10 --num-warmups 0
-```
-
-The default all workflow runs generation, judging, evaluation and summarization. Remove num-prompts for all 1,000 records. Check both prediction stages, UUID joins, failures and metrics, not only the CLI exit code.
-
-## Protocol
-
-The full template is from the official card's [Nan Liao starter notebook v9](https://www.kaggle.com/code/nanliao7/simpleqa-verified-benchmark-starter-code); see also https://arxiv.org/abs/2509.07968 . Template attribution is separate from the dataset's MIT label; no broader license claim is made for notebook code.
-
-Accept exact A/CORRECT, B/INCORRECT, C/NOT_ATTEMPTED (or NOT ATTEMPTED), ignoring case and outer whitespace. Ambiguous/invalid judge outputs withhold metrics and report invalid_judge_count instead of silently defaulting to C. This also avoids the starter's permissive substring parsing issue.
-
-All metrics use 0–1: accuracy/correct=A/N, incorrect=B/N, not_attempted=C/N, accuracy_given_attempted=A/(A+B), F1=2A/(N+A+B); no attempts gives zero. Details preserve the judge output, grade and original model prediction UUID. Alternative judges are not comparable official results.
-
-## Validation
-
-Tests: `python -m pytest tests/UT/datasets/test_simpleqa_verified.py tests/UT/datasets/utils/test_llm_judge.py -q`.
-
-Historical initial Ubuntu ARM64/Python3.10 CLI smoke: first 10 eval records, deepseek-flash in both roles, temperature=0, thinking disabled, target max_tokens=1024 / judge=32, one attempt per record. Both sets of 10 requests succeeded; A/B/C=7/3/0, invalid=0, accuracy=F1=0.70. UUID joins and independent recomputation matched the summary. This is neither full-set evaluation nor GPT-4.1 reproduction. Current loader/config-test revisions are validated separately in the PR; historical scores are not described as a new model run.
+Before running the task, set the judge model, service endpoint and credentials in `judge_infer_cfg.judge_model`. The default model name is `gpt-4.1`. Replace the placeholder endpoint `localhost:8005` with your service address. The judge uses the [grading template linked from the dataset card (v9)](https://www.kaggle.com/code/nanliao7/simpleqa-verified-benchmark-starter-code) to classify each response as correct (A), incorrect (B) or not attempted (C). `accuracy` is the fraction correct across all questions, `accuracy_given_attempted` is the fraction correct among attempted answers, and `f1` is their harmonic mean. All three use a 0–1 scale. With no attempts, the latter two are zero. Invalid judge labels produce an `invalid_judge_count` and withhold the metrics. Report the judge model when using an alternative to GPT-4.1.

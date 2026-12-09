@@ -1,51 +1,28 @@
 # SimpleQA Verified
+中文 | [English](README_en.md)
+## 数据集简介
+SimpleQA Verified 是 Google 发布的英文事实问答数据集，包含 1,000 道短答案题。任务将官方 `eval` 映射为评测集，训练集为空。待测模型直接回答原题，随后由独立的模型裁判评分。数据卡标注的数据许可为 MIT。
 
-[English](README_en.md)
+> 🔗 数据集主页[https://huggingface.co/datasets/google/simpleqa-verified](https://huggingface.co/datasets/google/simpleqa-verified)
 
-Google DeepMind/Google Research 的 1000 条英文事实问答。数据官方来源 https://huggingface.co/datasets/google/simpleqa-verified ，固定 revision `0dc97e0d28d8233463e005cdc4475cc2a13ba2dc`，数据卡标记 MIT。部署官方 `simpleqa_verified.csv` 到 `ais_bench/datasets/simpleqa_verified/`，或在配置中指定 ModelScope 下载后的本地 CSV/JSONL 路径。保留 original_index、problem、answer 字段及来源说明。
-
-官方 eval split 映射到框架 test，train 为空；不使用工具、搜索、检索或 few-shot。待测模型收到原始 problem。不得将 SimpleQA 的原始 4326 题替代 Verified 子集。
-
-## 运行
-
-配置待测模型，并编辑数据集配置中的 `judge_infer_cfg.judge_model`（独立模型名、服务地址和参数）。默认名称 gpt-4.1，localhost:8005 仅是需要替换的服务占位，不会自动提供官方裁判。
-
+## 数据集部署
+- 从 Google 官方数据仓库的固定版本下载 CSV 文件：[simpleqa_verified.csv](https://huggingface.co/datasets/google/simpleqa-verified/resolve/0dc97e0d28d8233463e005cdc4475cc2a13ba2dc/simpleqa_verified.csv)。
+- 默认部署目录为 `{工具根路径}/ais_bench/datasets`。在 Linux 上，从工具根目录执行以下命令。
 ```bash
-ais_bench --models vllm_api_general_chat --datasets simpleqa_verified_gen_0_shot_chat --num-prompts 10 --num-warmups 0
+cd ais_bench/datasets
+mkdir -p simpleqa_verified
+wget -O simpleqa_verified/simpleqa_verified.csv https://huggingface.co/datasets/google/simpleqa-verified/resolve/0dc97e0d28d8233463e005cdc4475cc2a13ba2dc/simpleqa_verified.csv
 ```
+- 在 `{工具根路径}/ais_bench/datasets` 下执行 `tree simpleqa_verified/`，检查目录结构。
+    ```
+    simpleqa_verified/
+    └── simpleqa_verified.csv
+    ```
+- 配置文件也支持指定本地 CSV 或 JSONL 路径。每条记录须有唯一的 `original_index`，`problem` 和 `answer` 为非空字符串，其他元数据会保留。
 
-默认 all 流程会执行推理、裁判、计分与汇总。去掉 num-prompts 执行全部 1000 条。不要向仓库提交密钥；使用组织已有的安全服务配置。替换裁判后必须报告口径差异，不声称复现官方分数。
+## 可用数据集任务
+|任务名称|简介|评估指标|few-shot|prompt格式|配套文件导入方式|对应源码配置文件路径|
+| --- | --- | --- | --- | --- | --- | --- |
+|simpleqa_verified_gen_0_shot_chat|生成简短事实答案，由模型裁判评分|accuracy, accuracy_given_attempted, f1|0-shot|对话格式|`from ais_bench.benchmark.configs.datasets.simpleqa_verified.simpleqa_verified_gen_0_shot_chat import simpleqa_verified_datasets as datasets`|[simpleqa_verified_gen_0_shot_chat.py](simpleqa_verified_gen_0_shot_chat.py)|
 
-## 裁判与指标
-
-提示词来自 Google 官方数据卡链接的 [Nan Liao starter notebook](https://www.kaggle.com/code/nanliao7/simpleqa-verified-benchmark-starter-code)，版本 9；资源 `simpleqa_verified_prompt.txt` 保留完整模板，运行时仅映射字段名。研究报告：https://arxiv.org/abs/2509.07968 。
-
-严格解析 A/CORRECT、B/INCORRECT、C/NOT_ATTEMPTED。拒绝多标签、歧义和无效响应，单独报告 invalid_judge_count 并停止生成指标；与官方示例无效时默认 C 的行为不同。也修正其宽松正则及 CORRECT 子串可误匹配 INCORRECT 的问题。不把裁判失败等同于模型未作答。传输失败需检查 CLI 子任务及原始预测，不能仅信任主进程退出码。
-
-指标均为 **0–1**：accuracy/correct=A/N，incorrect=B/N，not_attempted=C/N，accuracy_given_attempted=A/(A+B)，f1=2A/(N+A+B)，无尝试时为0。details 保留裁判输出、grade 和 model_pred_uuid。需要用 UUID 连接原始模型预测。
-
-## 历史集成验证
-
-Ubuntu ARM64/Python 3.10 full CLI smoke (2026-11-03): first 10 eval records, deepseek-flash as both target and alternative judge, temperature 0, thinking disabled, target max_tokens 1024 / judge 32, one attempt each. 10 target + 10 judge requests succeeded; A/B/C=7/3/0, invalid=0. Accuracy and F1 were 0.70 (0–1 scale). UUID joins and independent metric recomputation matched the CLI summary. This is not GPT-4.1 grading or full-set score reproduction.
-
-## 部署目录与任务
-
-```text
-ais_bench/datasets/simpleqa_verified/
-└── simpleqa_verified.csv
-```
-
-可从固定版本下载（也可将 ModelScope 下载的同版本文件放入上述目录）：
-
-```bash
-mkdir -p ais_bench/datasets/simpleqa_verified
-curl -L https://huggingface.co/datasets/google/simpleqa-verified/resolve/0dc97e0d28d8233463e005cdc4475cc2a13ba2dc/simpleqa_verified.csv -o ais_bench/datasets/simpleqa_verified/simpleqa_verified.csv
-```
-
-| 任务 | 指标 | Shot / Prompt | 导入类 | 配置 |
-|---|---|---|---|---|
-| simpleqa_verified_gen_0_shot_chat | accuracy / F1，0–1 | 0-shot，原始问题chat | SimpleQAVerifiedDataset | [配置文件](simpleqa_verified_gen_0_shot_chat.py) |
-
-CSV/JSONL 每条记录必须是对象；problem/answer 必须是非空字符串，original_index 为非空字符串或整数（拒绝布尔值），去除ID外侧空白后检查重复。JSONL保留额外元数据。数据许可按固定数据卡MIT；裁判模板来源是数据卡所链接的Nan Liao notebook v9，本文不将数据许可自动扩展为对其所有代码的许可声明。
-
-测试命令：`python -m pytest tests/UT/datasets/test_simpleqa_verified.py tests/UT/datasets/utils/test_llm_judge.py -q`。上方10条冒烟是初版历史结果；本轮类型校验和公开配置构造测试的验证单独记录于PR，不将历史模型结果描述为新模型运行。
+运行前，在配置文件的 `judge_infer_cfg.judge_model` 中填写裁判模型名称、服务地址及凭据。默认模型名为 `gpt-4.1`，`localhost:8005` 是待替换的服务地址。裁判使用[数据卡引用的评分模板（v9）](https://www.kaggle.com/code/nanliao7/simpleqa-verified-benchmark-starter-code)，将回复判为正确（A）、错误（B）或未作答（C）。`accuracy` 为正确数除以总题数，`accuracy_given_attempted` 为正确数除以作答数，`f1` 为二者的调和平均值，取值范围均为 0–1。无有效作答时，后两项为 0。裁判返回无效标签时，报告 `invalid_judge_count` 并停止计算指标。使用替代裁判时，请同时报告其模型名称。
