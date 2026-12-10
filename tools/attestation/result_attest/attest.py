@@ -77,7 +77,12 @@ def verify(root, receipt_path):
     extra = sorted(set(got) - set(want))
     changed = sorted(k for k in set(want) & set(got) if want[k] != got[k])
     root_ok = root_of(got) == rec['manifest_root']
-    return {'ok': not (missing or extra or changed) and root_ok,
+    declared_ok = (rec.get('file_count') == len(got)
+                   and rec.get('total_bytes') == sum(os.path.getsize(p) for _, p in walk(root))
+                   and isinstance(rec.get('root'), str) and bool(rec.get('root'))
+                   and isinstance(rec.get('created_at'), str) and bool(rec.get('created_at')))
+    return {'ok': not (missing or extra or changed) and root_ok and declared_ok,
+            'declared_fields_match': declared_ok,
             'manifest_root_match': root_ok,
             'missing': missing, 'extra': extra, 'changed': changed,
             'declared': rec['manifest_root'], 'actual': root_of(got)}
