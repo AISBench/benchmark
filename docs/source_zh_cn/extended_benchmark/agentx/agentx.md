@@ -121,6 +121,8 @@ ais_bench --mode agentx \
 ```
 
 - `--agentx-env` 可重复，`KEY=VALUE` 格式，只作用于 AgentX 子进程。
+- 不使用配置文件时，`--mode agentx` 默认设置 `AIPERF_HTTP_KEEPALIVE_TIMEOUT=2`（秒）。这会缩短连接池保留空闲 HTTP 连接的时间，降低多轮请求间复用失效连接的风险，也可能增加建连次数。该值不限制进行中的请求时长。
+  可通过 `--agentx-env AIPERF_HTTP_KEEPALIVE_TIMEOUT=30` 覆盖，命令行设置优先于父进程环境变量。`agentx_raw` 和配置文件模式不注入此默认值。
 - `--cooldown` 控制档间等待：多档默认 5 秒，单档只有显式传入才等待。
 - `--agentx-dataset-path` 指定的本地语料会在非 smoke 模式下校验 `traces.jsonl` 的 sha256 与官方登记值，不一致直接失败；smoke 允许继续并记录不一致。
 

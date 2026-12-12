@@ -404,6 +404,10 @@ class ConfigManager:
                 extra_args=args.agentx_extra_arg,
                 env=self._parse_agentx_env(args.agentx_env),
             )
+            if not raw_mode:
+                # 多轮请求之间可能有较长停顿，缩短空闲连接保留时间以减少复用失效连接的风险。
+                keepalive_key = 'AIPERF_HTTP_KEEPALIVE_TIMEOUT'
+                dataset_args['env'].setdefault(keepalive_key, os.environ.get(keepalive_key, '2'))
             # 去掉未显式指定的项，让任务侧走各自的默认值
             dataset_args = {
                 key: value for key, value in dataset_args.items()

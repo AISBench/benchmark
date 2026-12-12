@@ -121,6 +121,8 @@ ais_bench --mode agentx \
 ```
 
 - `--agentx-env` can be repeated in `KEY=VALUE` format and only affects the AgentX subprocess.
+- Without a config file, `--mode agentx` defaults to `AIPERF_HTTP_KEEPALIVE_TIMEOUT=2` (seconds). Expiring idle HTTP connections sooner reduces the risk of reusing a stale connection between turns, but may require more connections. This setting does not limit the duration of in-flight requests.
+  Use `--agentx-env AIPERF_HTTP_KEEPALIVE_TIMEOUT=30` to override the value. The CLI takes precedence over the parent environment. AISBench skips this default in `agentx_raw` mode and when using a config file.
 - `--cooldown` controls the wait between levels: 5 seconds by default for multiple levels, while for a single level it waits only when explicitly specified.
 - The local corpus specified by `--agentx-dataset-path` has its `traces.jsonl` sha256 checked against the officially registered value in non-smoke mode; a mismatch fails immediately. Smoke runs continue and record the mismatch.
 
