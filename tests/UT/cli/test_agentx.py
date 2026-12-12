@@ -101,6 +101,24 @@ class TestAgentXConfigManager(AgentXCLITestBase):
         self.assertEqual(dataset_args["concurrency"], 8)
         self.assertEqual(dataset_args["api_key"], "secret")
 
+    def test_agentx_keepalive_default(self):
+        key = "AIPERF_HTTP_KEEPALIVE_TIMEOUT"
+        with mock.patch.dict(os.environ):
+            os.environ.pop(key, None)
+            cfg = ConfigManager(self.parse())._get_config_from_arg()
+            self.assertEqual(cfg["datasets"][0]["args"]["env"][key], "2")
+            self.assertNotIn(key, os.environ)
+
+    def test_agentx_keepalive_respects_parent_and_cli_overrides(self):
+        key = "AIPERF_HTTP_KEEPALIVE_TIMEOUT"
+        with mock.patch.dict(os.environ, {key: "30"}):
+            cfg = ConfigManager(self.parse())._get_config_from_arg()
+            self.assertEqual(cfg["datasets"][0]["args"]["env"][key], "30")
+            args = self.parse("--agentx-env", f"{key}=10", "--agentx-env", "PUBLIC=value")
+            cfg = ConfigManager(args)._get_config_from_arg()
+            self.assertEqual(cfg["datasets"][0]["args"]["env"], {key: "10", "PUBLIC": "value"})
+            self.assertEqual(os.environ[key], "30")
+
     def test_raw_mode_builds_config_from_extra_args_only(self):
         """agentx_raw 只给 --agentx-extra-arg 时，基础参数全部交给 Harness 命令。"""
         extra = "{ --url http://127.0.0.1:8000 --model qwen3.8 --concurrency 8 }"
@@ -114,6 +132,7 @@ class TestAgentXConfigManager(AgentXCLITestBase):
         for key in ("model", "url", "path", "endpoint"):
             self.assertNotIn(key, model)
         self.assertTrue(dataset_args["raw_mode"])
+        self.assertNotIn("AIPERF_HTTP_KEEPALIVE_TIMEOUT", dataset_args.get("env", {}))
         self.assertEqual(dataset_args["concurrency"], 8)
         self.assertEqual(dataset_args["extra_args"], extra)
 
