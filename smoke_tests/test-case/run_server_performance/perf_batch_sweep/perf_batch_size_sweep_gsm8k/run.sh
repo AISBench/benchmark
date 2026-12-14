@@ -63,6 +63,10 @@ assert batch_sizes == [8, 16], f"unexpected batch sizes: {batch_sizes}"
 abbrs = {c.get("model_abbr") for c in combos}
 expected = {"vllm-api-stream-chat-bs8", "vllm-api-stream-chat-bs16"}
 assert abbrs == expected, f"unexpected model abbrs: {abbrs}"
+# Verify the (batch_size, num_prompts) pairing so a swapped or duplicated
+# num-prompts value cannot sneak through the batch_size/abbr checks alone.
+pairs = sorted((c.get("batch_size"), c.get("num_prompts")) for c in combos)
+assert pairs == [(8, 32), (16, 64)], f"unexpected (batch_size, num_prompts) pairs: {pairs}"
 # Each combo should have written its own gsm8k result json.
 work_dir = os.path.dirname(path)
 for suffix in ("bs8", "bs16"):
