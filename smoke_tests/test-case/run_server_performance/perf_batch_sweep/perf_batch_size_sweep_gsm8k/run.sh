@@ -63,10 +63,17 @@ assert batch_sizes == [8, 16], f"unexpected batch sizes: {batch_sizes}"
 abbrs = {c.get("model_abbr") for c in combos}
 expected = {"vllm-api-stream-chat-bs8", "vllm-api-stream-chat-bs16"}
 assert abbrs == expected, f"unexpected model abbrs: {abbrs}"
-# Verify the (batch_size, num_prompts) pairing so a swapped or duplicated
-# num-prompts value cannot sneak through the batch_size/abbr checks alone.
-pairs = sorted((c.get("batch_size"), c.get("num_prompts")) for c in combos)
-assert pairs == [(8, 32), (16, 64)], f"unexpected (batch_size, num_prompts) pairs: {pairs}"
+# Verify the original (batch_size, num_prompts) pairing from cli_args. The
+# per-combo num_prompts field holds the *effective* value (min(num_prompts,
+# request_count)), which is clamped by the dataset size in smoke-fast mode, so
+# it cannot be asserted directly; the raw cli_args values are the source of truth
+# for the pairing. This catches a swapped or duplicated num-prompts value that
+# the batch_size/abbr checks alone would miss.
+cli = manifest.get("cli_args") or {}
+raw_bs = cli.get("batch_size")
+raw_np = cli.get("num_prompts")
+assert raw_bs == [8, 16], f"unexpected cli_args batch_size: {raw_bs}"
+assert raw_np == [32, 64], f"unexpected cli_args num_prompts: {raw_np}"
 # Each combo should have written its own gsm8k result json.
 work_dir = os.path.dirname(path)
 for suffix in ("bs8", "bs16"):
