@@ -194,6 +194,14 @@ python tests/run_tests.py -p 4 # 4个进程
 pytest tests/UT/test_example.py
 ```
 
+冒烟框架的轻量回归可运行 `python3 -m pytest tests/UT/smoke_tests -q`，不需要模型或昇腾硬件。
+冒烟入口默认复用 checkout 外的专用 venv；显式解释器也必须是隔离 venv，不要使用 AISBench 主开发环境。
+所有安装共用 smoke 约束，且 `pip check` 成功后才写依赖缓存；UT CI 使用独立的作业 venv。
+持久依赖缓存、快速/完整负载切换、逐用例计时及并发/超时参数见 [冒烟说明](../../../smoke_tests/README.md)。
+PR 默认快速功能负载，日构建强制完整负载，手动运行默认完整负载；`AISBENCH_SMOKE_FAST=0` 可恢复原始配置。
+快速负载缩小部分数据覆盖，不能将其提速等同于相同负载下的性能提升。
+完整冒烟仍需专用 runner；对比时核对同一提交、runner、模式和冷/热缓存，不把轻量测试当作整套性能实测。
+
 ### 编写测试
 
 - **单元测试**：测试单个函数或类的功能
@@ -202,6 +210,20 @@ pytest tests/UT/test_example.py
 - **测试覆盖**：新功能应包含相应的测试用例，目标覆盖率不低于 80%
 
 主仓库与 `prefix_cache` 插件的测试命令、覆盖率指标和 PR Quality Gate 规则详见 [CONTRIBUTING.md 的提交前自检](https://github.com/AISBench/benchmark/blob/master/CONTRIBUTING.md#4-提交前自检)。
+
+```bash
+# 主仓库单测，默认生成 test_reports/test_summary.txt
+python3 tests/run_tests.py tests/UT -p 16
+
+# prefix_cache 插件单测，报告单独保存
+python3 tests/run_tests.py plugins/prefix_cache/tests \
+  --source-dirs plugins/prefix_cache/ais_bench_prefix_cache \
+  --output test_reports/prefix_cache
+```
+
+全量 CI（定时任务、手动全量运行或带 `force-full-ut` 标签的 PR）分别检查主仓库和插件的 `test_summary.txt`。失败用例必须为 0，Total 和 Line 覆盖率均须达到 80%，Branch 覆盖率须达到 60%。普通 PR 的主仓库单测按改动行检查行覆盖率，当前阈值为 80%。只要触发 `prefix_cache` 插件单测，就会对整个插件检查上述 Total、Line 和 Branch 门槛。逐文件报告见 `test_reports/htmlcov/index.html`。
+
+`PR Quality Gate` 要求新增行数不超过 1000、已关联 Issue、至少有一份正式 Review、所有行内检视意见已解决，并在模板中勾选 PR 类型。Feature 或新增超过 50 行的 Bugfix 还须包含 `tests/UT/` 变更。修复后可推送提交或评论 `/pr_check` 重新检查。
 
 ## 问题（Issues）
 

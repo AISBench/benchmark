@@ -467,7 +467,13 @@ class JudgeInfer(BaseWorker):
 
     def _cfg_pre_process(self, cfg: ConfigDict) -> None:
         self.org_dataset_abbrs = {}
+        renamed = set()
+
         def change_judge_dataset_abbr(item):
+            # 组合与 datasets 可能引用同一个数据集对象，按对象去重避免重复加后缀
+            if id(item) in renamed:
+                return
+            renamed.add(id(item))
             if item.get("judge_infer_cfg"):
                 org_dataset_abbr = item["abbr"]
                 new_dataset_abbr = f'{item["abbr"]}-{item["judge_infer_cfg"]["judge_model"]["abbr"]}'
@@ -595,7 +601,13 @@ class Eval(BaseWorker):
 
     def _cfg_pre_process(self, cfg: ConfigDict) -> None:
         self.org_dataset_abbrs = {}
+        renamed = set()
+
         def change_eval_dataset_abbr(item):
+            # 组合与 datasets 可能引用同一个数据集对象，按对象去重避免重复加后缀
+            if id(item) in renamed:
+                return
+            renamed.add(id(item))
             if item.get("judge_infer_cfg"):
                 org_dataset_abbr = item["abbr"]
                 new_dataset_abbr = f'{item["abbr"]}-{item["judge_infer_cfg"]["judge_model"]["abbr"]}'

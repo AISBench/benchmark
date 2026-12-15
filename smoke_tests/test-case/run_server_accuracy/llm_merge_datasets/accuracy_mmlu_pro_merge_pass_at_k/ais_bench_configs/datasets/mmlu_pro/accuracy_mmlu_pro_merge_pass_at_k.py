@@ -1,4 +1,3 @@
-import random
 from mmengine.config import read_base
 
 with read_base():
@@ -7,4 +6,5 @@ with read_base():
 for i in mmlu_pro_datasets:
     i['reader_cfg']['test_range'] = '[0:3]'
 
-mmlu_pro_datasets = random.sample(mmlu_pro_datasets, 3)
+# Resolve stdlib at runtime: mmengine may classify it as lazy outside a venv.
+mmlu_pro_datasets = __import__('random').sample(mmlu_pro_datasets, 3)

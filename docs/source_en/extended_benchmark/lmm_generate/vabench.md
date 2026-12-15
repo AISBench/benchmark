@@ -474,14 +474,14 @@ Parameters:
 
 #### 4.4.1 Console output sample and field reference
 
-All 15 metrics are organized into 9 scoring groups. `9/9` on the progress board means all 9 groups have finished; whether each metric obtained a valid score must be checked in the summary table. The following is an excerpt from a 6-video custom evaluation. (The total row keeps the label printed by AISBench, which reads "custom subset preview total, non-official".)
+All 15 metrics are organized into 9 scoring groups. `9/9` on the progress board means all 9 groups have finished; whether each metric obtained a valid score must be checked in the summary table. The following is an excerpt from a 6-video custom evaluation. The total row’s status label is translated from the console output.
 
 ```text
 model         dataset/dimension           raw direction  raw mean  score/100  expected  scored  LSA omitted  missing  failed  coverage %  status
 custom_all_7  vabench_t2av/first_dnsmos    higher          1.68562      17.14         6       6            0        0       0       100.0  complete
 custom_all_7  vabench_t2av/second_desync   lower           0.18333      90.83         6       6            0        0       0       100.0  complete
 custom_all_7  vabench_t2av/second_lsa      higher          2.35772      23.58         6       2            4        4       0        33.3  incomplete
-custom_all_7  vabench_t2av/total           higher                —      67.88        15      15            —        0       —           —  自定义子集预览总分（非官方）
+custom_all_7  vabench_t2av/total           higher                —      67.88        15      15            —        0       —           —  Custom subset preview score (unofficial)
 ```
 
 | Column | Meaning for a metric row |
@@ -602,7 +602,7 @@ ${PY} "${AISBENCH_ROOT}/ais_bench/tools/vabench/official_prepare.py" \
 
 Script rules:
 
-The script is provided by `tools/vabench/official_prepare.py` in the AISBench workspace, but when executed directly by file path it depends only on the Python standard library, ffmpeg, and the official source; installing AISBench is not required. You can also run `python3 -m ais_bench.tools.vabench.official_prepare --help` from the AISBench source root to see the parameters.
+The script is provided by `ais_bench/tools/vabench/official_prepare.py` in the AISBench workspace, but when executed directly by file path it depends only on the Python standard library, ffmpeg, and the official source; installing AISBench is not required. You can also run `python3 -m ais_bench.tools.vabench.official_prepare --help` from the AISBench source root to see the parameters.
 
 - After removing the `.mp4` suffix, each MP4 file name must exactly equal an `idx` in the official `mapping/final_idx_to_prompt.csv`;
 - Every MP4 must have an audio track; the script uses ffmpeg to extract the first audio track as WAV, without padding silence or re-encoding the video;

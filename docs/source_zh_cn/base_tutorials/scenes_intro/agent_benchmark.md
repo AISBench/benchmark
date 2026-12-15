@@ -17,7 +17,7 @@ agent测评主要要准备如下资源：harbor格式数据集、数据集对应
 AISBench 理论上支持全量Harbor适配的数据集，具体支持的数据集参考[Harbor 数据集适配器列表](https://github.com/AISBench/harbor/tree/main/adapters/datasets)
 。这些数据集需要参考harbor的文档自行构建。
 
-🔍**AISBench直接提供了如下数据集资源**：
+#### AISBench 提供的 Harbor 格式数据集资源
 
 |数据集名称|全量数据集资源|小规模采样数据集资源| 备注 |
 | ----- | ------ | ------ | ----- |

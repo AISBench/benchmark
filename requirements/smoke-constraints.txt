@@ -1,0 +1,15 @@
+# Compatibility policy for smoke and UT environments, not product runtime.
+# Apply this file to EVERY install; later installs must retain the BFCL pins.
+-c datasets/bfcl_dependencies.txt
+
+# bfcl-eval 2025.6.14 requires openai>=1.76.0 and numpy==1.26.4.
+# OpenAI 1.109.1 requires jiter>=0.4,<1, compatible with BFCL's jiter==0.10.0.
+# Newer unbounded OpenAI releases can require an incompatible jiter.
+openai==1.109.1
+numpy==1.26.4
+
+# Required by BFCL metadata but absent from its hand-written dependency list.
+# Resolve them normally (never --no-deps); use existing compatible releases.
+pathlib==1.0.1
+mpmath==1.3.0
+typer==0.16.0

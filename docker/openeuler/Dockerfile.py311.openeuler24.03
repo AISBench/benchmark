@@ -81,6 +81,14 @@ RUN if [ -f "setup.py" ]; then \
         --use-pep517; \
     fi
 
+RUN if [ -f "plugins/prefix_cache/setup.py" ]; then \
+        python3.11 -m pip install --no-cache-dir \
+        -e ./plugins/prefix_cache \
+        -i https://repo.huaweicloud.com/repository/pypi/simple \
+        --trusted-host repo.huaweicloud.com \
+        --use-pep517; \
+    fi
+
 RUN curl -o /tmp/punkt.zip https://aisbench.obs.cn-north-4.myhuaweicloud.com/images/benchmark/dependencies/punkt.zip && \
     mkdir -p /usr/share/nltk_data/tokenizers && \
     unzip -q /tmp/punkt.zip -d /usr/share/nltk_data/tokenizers && \

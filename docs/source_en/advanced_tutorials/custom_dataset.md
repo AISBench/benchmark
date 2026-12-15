@@ -77,6 +77,12 @@ Custom datasets can be directly invoked for evaluation via the command line.
 | `--custom-dataset-data-type` | Specifies the task type of the custom dataset. Currently supports `mcq` (multiple-choice) and `qa` (question-answering). If not configured, the system automatically identifies the type based on the dataset format; if configured, parses the dataset according to the specified type. | `--custom-dataset-data-type mcq` |
 | `--custom-dataset-infer-method` | Specifies the inference type for the custom dataset. Currently only supports `gen`. Defaults to `gen` if not configured. | `--custom-dataset-infer-method gen` |
 
+AISBench expands `~` and resolves relative paths passed through `--custom-dataset-path` and `--custom-dataset-meta-path` from the directory where you launch the command. If an explicitly specified dataset or metadata file is missing, AISBench reports an error without falling back to the cache.
+
+When a configuration file directly declares `CustomDataset`, use `./` or `../` to explicitly resolve `path` from the launch directory. For an ordinary relative `path`, AISBench uses the cached file only if the file is missing from the launch directory and exists in the cache. If neither file exists, the saved path is still based on the launch directory. Relative `path` values starting with `ais_bench/datasets/` use the cache directly. An explicit `meta_path` is resolved from the launch directory. In both command-line and config-file usage, if you omit the metadata path or leave it empty, AISBench looks for `<dataset_filename>.meta.json` beside the dataset.
+
+The saved configuration under `outputs/<run>/configs/` records the absolute path selected for a custom dataset, including when the cache is used as a fallback. Built-in dataset paths under `ais_bench/datasets/` stay relative to the cache. Dataset and metadata paths retain `..` components so the operating system can resolve them in order with any symlinks. When using a saved configuration on a machine where the files are stored elsewhere, update `path` and any explicit `meta_path` before rerunning. For a config that declares `CustomDataset`, `path=''` with `file_name` selects a file at the root of the cache. An explicit `meta_path` still uses the launch directory. With that config, `--mode perf --reuse` recomputes the summary from the saved performance artifacts without reading the original dataset.
+
 
 Other parameters are the same as those for standard datasets. The system also supports accessing inference services via two APIs: `vllm` and `mindie`.
 
@@ -157,7 +163,7 @@ The `.meta.json` file is placed in the same directory as the dataset, named in t
 - `sampling_mode` (str): Dataset sampling mode. Optional values: `shuffle` (shuffle and sample), `random` (random sample), `default` (no sampling).
 - `output_config`: Controls model output settings for each request.
   - `method` (str): Type of data distribution. Optional values: `uniform` (uniform distribution), `percentage` (percentage distribution).
-  - `params` (str): Parameters for data distribution settings.
+  - `params` (object): Parameters for data distribution settings.
     - `min_value` (str/int): Minimum length of generated data (valid only if `method: uniform`).
     - `max_value` (str/int): Maximum length of generated data (valid only if `method: uniform`).
     - `percentage_distribute` (list): Percentage distribution of output lengths (valid only if `method: percentage`). Format: 2D array, where the first element is the output length and the second is the percentage.

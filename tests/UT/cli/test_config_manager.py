@@ -1,14 +1,21 @@
 import os
 import json
+import types
 import unittest
 from unittest import mock
 import tempfile
 import shutil
+import sys
+from pathlib import Path
+from types import ModuleType
+
+from mmengine.config import Config, ConfigDict
 
 from ais_bench.benchmark.cli.config_manager import (
     CustomConfigChecker,
     ConfigManager,
 )
+from ais_bench.benchmark.cli.utils import drop_non_config_objects
 from ais_bench.benchmark.cli.sweep import (
     expand_sweep_combinations,
     validate_pairing,
@@ -248,6 +255,58 @@ class TestConfigManager(unittest.TestCase):
         with self.assertRaises(AISBenchConfigError) as cm:
             config_manager._get_config_from_arg()
         self.assertEqual(cm.exception.error_code_str, TMAN_CODES.INVAILD_SYNTAX_IN_CFG_CONTENT.full_code)
+
+    def test_drop_non_config_objects_removes_module_and_function(self):
+        """配置顶层的模块/函数对象应被剔除，普通配置项保持不变"""
+
+        def _leaked_function():
+            pass
+
+        config = {
+            'copy': types,
+            'leaked_func': _leaked_function,
+            'models': [{'abbr': 'm'}],
+        }
+
+        result = drop_non_config_objects(config)
+
+        self.assertIs(result, config)
+        self.assertEqual(config, {'models': [{'abbr': 'm'}]})
+
+    @mock.patch('ais_bench.benchmark.cli.config_manager.Config.merge_from_dict')
+    @mock.patch('ais_bench.benchmark.cli.config_manager.CustomConfigChecker')
+    @mock.patch('ais_bench.benchmark.cli.config_manager.try_fill_in_custom_cfgs',
+                side_effect=lambda config: config)
+    def test_get_config_from_arg_drops_module_leaked_by_lazy_import(
+            self, mock_fill_in, mock_checker, mock_merge_from_dict):
+        """惰性导入泄漏的 `import copy` 不应写入 dump 结果，否则 dump 后无法重新解析"""
+        config_path = os.path.join(self.args.config_dir, 'lazy_import_copy.py')
+        with open(config_path, 'w', encoding='utf-8') as f:
+            f.write(
+                'import copy\n'
+                'from ais_bench.benchmark.models import VLLMCustomAPI\n'
+                "models = [{'abbr': 'm'}]\n"
+                "datasets = [{'abbr': 'd'}]\n"
+            )
+        self.args.config = config_path
+
+        config_manager = ConfigManager(self.args)
+        config = config_manager._get_config_from_arg()
+
+        self.assertEqual(config['models'], [{'abbr': 'm'}])
+
+        # 端到端断言：泄漏是否发生取决于 mmengine 是否把 `import copy` 判定为内置
+        # 模块（取决于解释器安装路径），因此不能断言配置里没有 'copy' 键；用户可见
+        # 的失败模式是 module/function 的 repr 被写进 dump 结果导致重载失败。
+        dumped_path = os.path.join(self.temp_dir, 'lazy_import_copy_dumped.py')
+        config.dump(dumped_path)
+        with open(dumped_path, encoding='utf-8') as f:
+            dumped_text = f.read()
+        self.assertNotIn('<module', dumped_text)
+        self.assertNotIn('<function', dumped_text)
+        reloaded = Config.fromfile(dumped_path, format_python_code=False)
+        self.assertEqual(reloaded['models'], [{'abbr': 'm'}])
+        self.assertNotIn('copy', reloaded)
 
     @mock.patch('ais_bench.benchmark.cli.config_manager.ConfigManager._load_models_config')
     @mock.patch('ais_bench.benchmark.cli.config_manager.ConfigManager._load_datasets_config')
@@ -570,19 +629,193 @@ class TestConfigManager(unittest.TestCase):
         self.assertEqual(result[0]['data_type'], self.args.custom_dataset_data_type)
         self.assertEqual(result[0]['meta_path'], self.args.custom_dataset_meta_path)
 
+    def test_load_datasets_config_custom_dataset_relative_and_expanduser(self):
+        """回归测试 Issue #732：CLI 传入相对路径或 ~/ 路径时应基于当前工作目录解析并正常构建数据集"""
+        from ais_bench.benchmark.utils.config.build import build_dataset_from_cfg
+
+        orig_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as work_tmpdir, tempfile.TemporaryDirectory() as run_tmpdir:
+            try:
+                os.chdir(work_tmpdir)
+                expected_cwd = os.getcwd()
+                with open('custom_data.jsonl', 'w', encoding='utf-8') as f:
+                    f.write(json.dumps({'question': '1+1=', 'A': '1', 'B': '2', 'C': '3', 'answer': 'B'}) + '\n')
+                with open('custom_data.meta.json', 'w', encoding='utf-8') as f:
+                    json.dump({'sampling_mode': 'default', 'request_count': 1}, f)
+
+                self.args.datasets = None
+                self.args.custom_dataset_path = './custom_data.jsonl'
+                self.args.custom_dataset_infer_method = None
+                self.args.custom_dataset_data_type = None
+                self.args.custom_dataset_meta_path = './custom_data.meta.json'
+
+                config_manager = ConfigManager(self.args)
+                datasets = config_manager._load_datasets_config()
+
+                self.assertEqual(len(datasets), 1)
+                self.assertEqual(datasets[0]['path'], os.path.join(expected_cwd, 'custom_data.jsonl'))
+                self.assertEqual(datasets[0]['meta_path'], os.path.join(expected_cwd, 'custom_data.meta.json'))
+
+                # 验证构建出的自定义数据集配置不会再去 benchmark 目录查找相对路径文件
+                os.chdir(run_tmpdir)
+                built_ds = build_dataset_from_cfg(datasets[0])
+                self.assertEqual(len(built_ds.test), 1)
+                self.assertEqual(built_ds.test[0]['answer'], 'B')
+
+                # 验证 ~/ 路径展开以及空字符串 meta_path 分支保持兼容
+                with mock.patch.dict(
+                    os.environ, {'HOME': expected_cwd, 'USERPROFILE': expected_cwd}, clear=False
+                ):
+                    self.args.custom_dataset_path = '~/custom_data.jsonl'
+                    self.args.custom_dataset_meta_path = ''
+                    tilde_datasets = config_manager._load_datasets_config()
+                    self.assertEqual(tilde_datasets[0]['path'], os.path.join(expected_cwd, 'custom_data.jsonl'))
+                    self.assertEqual(tilde_datasets[0]['meta_path'], '')
+            finally:
+                os.chdir(orig_cwd)
+
     def test_load_datasets_config_no_datasets_no_custom(self):
         """测试未指定数据集且未指定自定义数据集路径时的错误处理"""
-        # 设置参数
         self.args.datasets = None
-        self.args.custom_dataset_path = None
-
-        # 创建ConfigManager实例并调用方法
         config_manager = ConfigManager(self.args)
 
-        # 验证异常
-        with self.assertRaises(CommandError) as cm:
-            config_manager._load_datasets_config()
-        self.assertEqual(cm.exception.error_code_str, TMAN_CODES.CMD_MISS_REQUIRED_ARG.full_code)
+        for path in (None, ''):
+            with self.subTest(path=path):
+                self.args.custom_dataset_path = path
+                with self.assertRaises(CommandError) as cm:
+                    config_manager._load_datasets_config()
+                self.assertEqual(cm.exception.error_code_str, TMAN_CODES.CMD_MISS_REQUIRED_ARG.full_code)
+
+    def test_direct_custom_dataset_paths_survive_config_dump_and_cwd_change(self):
+        from mmengine.config import Config
+        from ais_bench.benchmark.utils.config.build import build_dataset_from_cfg
+
+        original_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            launch_dir = root / 'launch'
+            launch_dir.mkdir()
+            worker_dir = root / 'worker'
+            worker_dir.mkdir()
+            (worker_dir / 'configs').mkdir()
+            cache_dir = root / 'cache'
+            cache_dir.mkdir()
+
+            data_file = launch_dir / 'direct.csv'
+            data_file.write_text('question,answer\n2+2=,4\n2+3=,5\n', encoding='utf-8')
+            cached_file = cache_dir / 'fallback.csv'
+            cached_file.write_text('question,answer\norigin,cache\n', encoding='utf-8')
+            (cache_dir / 'root.csv').write_text('question,answer\norigin,root-cache\norigin,extra\n', encoding='utf-8')
+            (worker_dir / 'fallback.csv').write_text('question,answer\norigin,worker\n', encoding='utf-8')
+            builtin_file = Path('ais_bench/datasets/custom/qa.csv')
+            (cache_dir / builtin_file.parent).mkdir(parents=True)
+            (cache_dir / builtin_file).write_text('question,answer\norigin,builtin\n', encoding='utf-8')
+            meta_file = launch_dir / 'selection.json'
+            meta_file.write_text('{"request_count": 1}', encoding='utf-8')
+            (worker_dir / 'selection.json').write_text('{"request_count": 2}', encoding='utf-8')
+            config_file = root / 'input.py'
+            cases = (
+                ('ais_bench.benchmark.datasets.custom.CustomDataset', data_file.name, None, data_file, '4'),
+                ('ais_bench.CustomDataset', data_file.name, None, data_file, '4'),
+                ('CustomDataset', cached_file.name, None, cached_file, 'cache'),
+                ('CustomDataset', builtin_file.as_posix(), None, None, 'builtin'),
+                ('CustomDataset', '', 'root.csv', None, 'root-cache'),
+            )
+
+            try:
+                self.args.mode = 'perf'
+                self.args.num_prompts = None
+                with mock.patch.dict(os.environ, {'AIS_BENCH_DATASETS_CACHE': os.path.join('..', 'cache')}):
+                    for dataset_type, path, file_name, expected_file, answer in cases:
+                        with self.subTest(dataset_type=dataset_type, path=path):
+                            os.chdir(launch_dir)
+                            config_file.write_text(
+                                f"datasets = [dict(type={dataset_type!r}, path={path!r}, "
+                                f"file_name={file_name!r}, meta_path='selection.json', "
+                                "reader_cfg=dict(input_columns=['question'], output_column='answer'))]\n",
+                                encoding='utf-8',
+                            )
+                            manager = ConfigManager(self.args)
+                            manager.cfg = Config.fromfile(str(config_file), format_python_code=False)
+                            manager.cfg.work_dir = str(worker_dir)
+                            manager.cfg_time_str = 'test'
+                            manager._fill_dataset_configs()
+                            manager._dump_and_reload_config()
+
+                            dataset_cfg = manager.cfg.datasets[0]
+                            os.chdir(worker_dir)
+                            loaded = build_dataset_from_cfg(dataset_cfg)
+                            self.assertEqual(len(loaded.test), 1)
+                            self.assertEqual(loaded.test[0]['answer'], answer)
+                            self.assertEqual(dataset_cfg.meta_path, str(meta_file))
+                            if expected_file is not None:
+                                self.assertTrue(os.path.isabs(dataset_cfg.path))
+                                self.assertTrue(os.path.samefile(dataset_cfg.path, expected_file))
+                            else:
+                                self.assertEqual(dataset_cfg.path, path)
+            finally:
+                os.chdir(original_cwd)
+
+    def test_direct_custom_dataset_paths_use_resolved_dataset_class(self):
+        from mmengine.config import Config
+
+        from ais_bench.benchmark.datasets.custom import CustomDataset
+        from ais_bench.benchmark.registry import LOAD_DATASET, Registry
+        from ais_bench.benchmark.utils.config.build import build_dataset_from_cfg
+
+        class ProjectDataset(CustomDataset):
+            pass
+
+        class OverrideDataset(CustomDataset):
+            @staticmethod
+            def load(path):
+                return path
+
+        module = ModuleType('pr743_custom_dataset_extension')
+        module.ProjectDataset = ProjectDataset
+        ProjectDataset.__module__ = module.__name__
+        registered_name = 'test_custom_paths.CustomDataset'
+        original_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(LOAD_DATASET.children):
+            root = Path(tmp).resolve()
+            launch = root / 'launch'
+            worker = root / 'worker'
+            launch.mkdir()
+            worker.mkdir()
+            (worker / 'configs').mkdir()
+            for directory in (launch, worker):
+                (directory / 'qa.csv').write_text(f'question,answer\norigin,{directory.name}\n', encoding='utf-8')
+            registry = Registry('test_custom_paths', parent=LOAD_DATASET, scope='test_custom_paths')
+            registry.register_module(name='CustomDataset', module=CustomDataset)
+            self.args.mode = 'perf'
+            self.args.num_prompts = None
+            sys.modules[module.__name__] = module
+            try:
+                for dataset_type in (ProjectDataset, f'{module.__name__}.ProjectDataset', registered_name):
+                    with self.subTest(dataset_type=dataset_type):
+                        os.chdir(launch)
+                        manager = ConfigManager(self.args)
+                        manager.cfg = Config(dict(
+                            datasets=[dict(
+                                type=dataset_type, path='qa.csv',
+                                reader_cfg=dict(input_columns=['question'], output_column='answer'),
+                            )],
+                            work_dir=str(worker),
+                        ), format_python_code=False)
+                        manager.cfg_time_str = 'test'
+                        manager._fill_dataset_configs()
+                        manager._dump_and_reload_config()
+                        saved = manager.cfg.datasets[0]
+                        os.chdir(worker)
+                        self.assertEqual(build_dataset_from_cfg(saved).test[0]['answer'], 'launch')
+                        self.assertEqual(saved.path, str(launch / 'qa.csv'))
+                config = {'type': OverrideDataset, 'path': 'qa.csv'}
+                manager.cfg = {'datasets': [config]}
+                manager._fill_dataset_configs()
+                self.assertEqual(config['path'], 'qa.csv')
+            finally:
+                os.chdir(original_cwd)
+                sys.modules.pop(module.__name__, None)
 
     @mock.patch('ais_bench.benchmark.cli.config_manager.match_cfg_file')
     @mock.patch('ais_bench.benchmark.cli.config_manager.Config.fromfile')
@@ -997,6 +1230,72 @@ class TestConfigManager(unittest.TestCase):
                 'rows_per_shard': 2000,
             },
         )
+
+    def test_response_anomaly_injects_request_kwargs_without_generation_kwargs(self):
+        """模型配置省略 generation_kwargs 时，注入仍需写回模型配置。
+
+        mmengine 的 ConfigDict.setdefault 返回传入的裸 dict，而写入的是另一个
+        转换后的对象，因此必须从 model_cfg 重新取值（issue #763）。
+        """
+        self.args.mode = 'all'
+        self.args.response_anomaly = True
+        config_manager = ConfigManager(self.args)
+        model = ConfigDict(self._service_model())
+        model.pop('generation_kwargs')
+        config_manager.cfg = {
+            'models': [model],
+            'datasets': [{'abbr': 'dataset'}],
+            'cli_args': {},
+        }
+
+        config_manager._init_response_anomaly_config()
+
+        generation_kwargs = config_manager.cfg['models'][0]['generation_kwargs']
+        self.assertIsInstance(generation_kwargs, dict)
+        self.assertTrue(generation_kwargs['logprobs'])
+        self.assertEqual(generation_kwargs['top_logprobs'], 20)
+        self.assertTrue(generation_kwargs['response_anomaly_enabled'])
+
+    def test_response_anomaly_accepts_full_path_model_type(self):
+        """配置快照中的 type 为完整类路径时仍识别为受支持模型（issue #763）。"""
+        self.args.mode = 'all'
+        self.args.response_anomaly = True
+        config_manager = ConfigManager(self.args)
+        config_manager.cfg = {
+            'models': [
+                self._service_model(
+                    type='ais_bench.benchmark.models.api_models.'
+                    'vllm_custom_api_chat.VLLMCustomAPIChat'
+                )
+            ],
+            'datasets': [{'abbr': 'dataset'}],
+            'cli_args': {},
+        }
+
+        config_manager._init_response_anomaly_config()
+
+        generation_kwargs = config_manager.cfg['models'][0]['generation_kwargs']
+        self.assertTrue(generation_kwargs['response_anomaly_enabled'])
+
+    def test_response_anomaly_rejects_unsupported_full_path_model_type(self):
+        """非受支持模型的完整类路径仍需被拒绝，避免短名归一化放宽校验。"""
+        self.args.mode = 'all'
+        self.args.response_anomaly = True
+        config_manager = ConfigManager(self.args)
+        config_manager.cfg = {
+            'models': [
+                self._service_model(
+                    type='ais_bench.benchmark.models.api_models.'
+                    'triton_api.TritonCustomAPI'
+                )
+            ],
+            'datasets': [{'abbr': 'dataset'}],
+            'cli_args': {},
+        }
+
+        with self.assertRaises(AISBenchConfigError) as ctx:
+            config_manager._init_response_anomaly_config()
+        self.assertIn('not supported for model', str(ctx.exception))
 
     def test_response_anomaly_injects_payload_storage_into_service_models(self):
         """work_dir 初始化后，为 service 模型注入 payload 运行时配置。"""
@@ -1641,6 +1940,116 @@ class TestExpandSweepCombinations(unittest.TestCase):
 
         self.assertEqual([d["abbr"] for d in result.datasets], ["aime2024", "aime2024"])
         self.assertIsNone(result.manifest)
+
+    def test_single_sweep_preserves_duplicate_dataset_abbr_with_combinations(self):
+        """单档 + 显式配对：同名 abbr 的多条数据集（LLM-judge 的 SC/PQ）不得被覆盖丢失"""
+        dataset_sc = self._dataset(abbr="gedit")
+        dataset_sc["judge_metric"] = "SC"
+        dataset_pq = self._dataset(abbr="gedit")
+        dataset_pq["judge_metric"] = "PQ"
+        model = self._model(abbr="edit")
+
+        result = expand_sweep_combinations(
+            [model], [dataset_sc, dataset_pq],
+            self._args(batch_size=8),
+            combinations=[
+                dict(models=[model], datasets=[dataset_sc, dataset_pq]),
+            ],
+        )
+
+        self.assertEqual(
+            [dataset["judge_metric"] for dataset in result.datasets], ["SC", "PQ"]
+        )
+        # 单值 `--batch-size` 仍需覆盖到模型
+        self.assertEqual(result.models[0]["batch_size"], 8)
+        # 单档 + 显式配对：组合仍需保留并按位置重建，覆盖才能写回 cfg
+        self.assertEqual(len(result.combinations), 2)
+        self.assertEqual(
+            [combo["datasets"][0]["judge_metric"] for combo in result.combinations],
+            ["SC", "PQ"],
+        )
+        self.assertIs(result.combinations[0]["datasets"][0], result.datasets[0])
+        self.assertIs(result.combinations[1]["datasets"][0], result.datasets[1])
+        self.assertIsNone(result.manifest)
+
+    def test_single_sweep_multi_model_sets_model_path_per_model(self):
+        """单档 + 多模型 + tokenid 数据集：每个组合必须使用自己的 model_path"""
+        # V04 会校验 path 是否存在，必须用真实目录
+        path_a = os.path.join(self.model_dir, "a")
+        path_b = os.path.join(self.model_dir, "b")
+        os.makedirs(path_a, exist_ok=True)
+        os.makedirs(path_b, exist_ok=True)
+        model_a = self._model(abbr="qwen-a", path=path_a)
+        model_b = self._model(abbr="qwen-b", path=path_b)
+        dataset = self._dataset()
+
+        result = expand_sweep_combinations(
+            [model_a, model_b], [dataset], self._args(batch_size=8),
+        )
+
+        self.assertEqual(len(result.combinations), 2)
+        self.assertEqual(
+            [combo["datasets"][0]["model_path"] for combo in result.combinations],
+            [path_a, path_b],
+        )
+        self.assertEqual([m["abbr"] for m in result.models], ["qwen-a", "qwen-b"])
+        self.assertTrue(all(m["batch_size"] == 8 for m in result.models))
+        self.assertIsNone(result.manifest)
+
+    def test_single_sweep_combinations_carry_overrides(self):
+        """单档 + 显式配对：组合里的模型与数据集需携带单值覆盖"""
+        model = self._model(abbr="edit")
+        dataset_sc = self._dataset(abbr="gedit")
+        dataset_sc["judge_metric"] = "SC"
+        dataset_pq = self._dataset(abbr="gedit")
+        dataset_pq["judge_metric"] = "PQ"
+
+        result = expand_sweep_combinations(
+            [model], [dataset_sc, dataset_pq],
+            self._args(batch_size=8),
+            combinations=[
+                dict(models=[model], datasets=[dataset_sc, dataset_pq]),
+            ],
+        )
+
+        self.assertEqual(len(result.combinations), 2)
+        self.assertEqual(
+            [combo["models"][0]["batch_size"] for combo in result.combinations], [8, 8]
+        )
+        self.assertEqual(
+            [combo["datasets"][0]["judge_metric"] for combo in result.combinations],
+            ["SC", "PQ"],
+        )
+
+    def test_single_sweep_combinations_receive_fill_overrides(self):
+        """单档 + 显式配对：`--num-prompts` 需作用到组合内的数据集对象"""
+        model = self._model(abbr="edit")
+        dataset_sc = self._dataset(abbr="gedit")
+        dataset_sc["judge_metric"] = "SC"
+        dataset_pq = self._dataset(abbr="gedit")
+        dataset_pq["judge_metric"] = "PQ"
+        args = self._args(batch_size=8, num_prompts=10)
+
+        result = expand_sweep_combinations(
+            [model], [dataset_sc, dataset_pq], args,
+            combinations=[
+                dict(models=[model], datasets=[dataset_sc, dataset_pq]),
+            ],
+        )
+
+        manager = ConfigManager.__new__(ConfigManager)
+        manager.cfg = {
+            "models": result.models,
+            "datasets": result.datasets,
+            "model_dataset_combinations": result.combinations,
+            "cli_args": args,
+        }
+        manager._fill_dataset_configs()
+
+        for combo in manager.cfg["model_dataset_combinations"]:
+            self.assertEqual(
+                combo["datasets"][0]["reader_cfg"]["test_range"], "[:10]"
+            )
 
     def test_duplicate_dataset_abbr_rejected_in_multi_sweep(self):
         """多组合展开时同名 abbr 会导致输出路径冲突，V03 必须拦截"""

@@ -17,7 +17,8 @@
 - `answer`: 表示选择题的正确答案，其值必须是上述所选用的选项之一，如 `A`, `B`, `C` 等。
 - 精度计算中无法精准匹配时会通过`Levenshtein距离算法`选取最接近的答案，可能会造成误判，导致精度得分结果偏高。
 
-`.jsonl` 格式样例如下：
+##### JSONL 格式示例
+
 
 ```json
 {"question": "165+833+650+615=", "A": "2258", "B": "2263", "C": "2281", "answer": "B"}
@@ -26,7 +27,8 @@
 {"question": "803+862+815+100+409+758+262+169=", "A": "4098", "B": "4128", "C": "4178", "answer": "C"}
 ```
 
-`.csv` 格式样例如下:
+##### CSV 格式示例
+
 
 ```bash
 question,A,B,C,answer
@@ -44,7 +46,8 @@ question,A,B,C,answer
 - `answer`: 表示问答题的正确答案。可缺失，表示该数据集无正确答案。
 
 
-`.jsonl` 格式样例如下：
+##### JSONL 格式示例
+
 
 ```json
 {"question": "752+361+181+933+235+986=", "answer": "3448"}
@@ -53,7 +56,8 @@ question,A,B,C,answer
 {"question": "752+321+388+643+568+982+468+397=", "answer": "4519"}
 ```
 
-`.csv` 格式样例如下：
+##### CSV 格式示例
+
 
 ```bash
 question,answer
@@ -75,7 +79,15 @@ question,answer
 |--custom-dataset-data-type|指定自定义数据集的任务类型，目前支持选项[`mcq`,`qa`]，表示选择题类型(`mcq`) 和问答题类型 (`qa`) 两种，未配置时会根据数据集格式自动识别类型，配置时则根据填入参数进行对应格式的解析|--custom-dataset-data-type mcq|
 |--custom-dataset-infer-method|指定自定义数据集的推理类型，目前仅支持选项[`gen`]，未配置时默认为`gen`|--custom-dataset-infer-method gen|
 
+AISBench 会展开 `~`，并以启动命令时的工作目录为基准解析 `--custom-dataset-path` 和 `--custom-dataset-meta-path` 的相对路径。显式指定的数据文件或元数据文件缺失时，AISBench 会直接报错，不会回退到缓存。
+
+在配置文件中直接声明 `CustomDataset` 时，可用 `./` 或 `../` 明确按启动目录解析 `path`。对于普通相对 `path`，只有启动目录下找不到数据文件且缓存中存在对应文件时，AISBench 才会使用缓存文件。两处都找不到文件时，保存的路径仍以启动目录为基准。以 `ais_bench/datasets/` 开头的相对 `path` 直接从缓存查找。显式指定的 `meta_path` 以启动目录为基准解析。无论通过命令行参数还是配置文件，未指定元数据路径或将其留空时，AISBench 都会在数据集同目录查找 `<dataset_filename>.meta.json`。
+
+`outputs/<run>/configs/` 下保存的配置会记录为自定义数据集选中的绝对路径，回退到缓存时也会记录选中的路径。`ais_bench/datasets/` 下的内置数据集路径仍相对于缓存目录。数据集和元数据路径保留 `..`，由操作系统按路径顺序处理符号链接和上级目录。如果在数据存放位置不同的机器上使用保存的配置，请在重跑前更新 `path` 及显式指定的 `meta_path`。在配置中声明 `CustomDataset` 时，`path=''` 配合 `file_name` 可选择缓存根目录中的文件，显式指定的 `meta_path` 仍以启动目录为基准。该配置下的 `--mode perf --reuse` 使用保留的性能产物重新汇总，无需读取原始数据集。
+
 其余参数均和普通数据集一致，同样支持通过vllm和mindie两种api访问对应的推理服务化
+
+##### 使用 vLLM 评测选择题
 
 ```shell
 ais_bench \
@@ -84,6 +96,8 @@ ais_bench \
     --custom-dataset-data-type mcq \
     --mode all
 ```
+
+##### 使用 MindIE 评测问答题
 
 ```shell
 ais_bench \
@@ -102,7 +116,7 @@ ais_bench \
 
 该方式目前仅支持精度测评场景。其余参数均和普通数据集一致，同样支持通过vllm和mindie两种api访问对应的推理服务化
 
-命令行参考：
+#### 命令示例
 
 ```shell
 ais_bench ais_bench/configs/api_examples/infer_vllm_api_general.py
@@ -111,6 +125,8 @@ ais_bench ais_bench/configs/api_examples/infer_vllm_api_general.py
 ```shell
 ais_bench ais_bench/configs/api_examples/infer_mindie_stream_api_general.py
 ```
+
+#### 配置文件修改
 
 在原配置文件中，直接向 `datasets` 变量中添加新的项即可。同普通数据集一致，该方式下支持自定义数据集与普通数据集混用。
 
@@ -127,6 +143,8 @@ datasets = [
 ### 数据集补充信息`.meta.json`使用指南
 目前仅支持性能测评场景。ais_bench 会默认尝试对输入的数据集文件进行解析，因此在绝大多数情况下，`.meta.json` 文件都是 **不需要** 的。但是，如果原生数据集中没有指定max_tokens，或者需要通过配置进行数据采样等，则需要在 `.meta.json` 文件中进行指定。
 
+#### 文件结构
+
 我们会在数据集同级目录下，以文件名+`.meta.json` 的形式放置一个表征数据集使用方法的文件，样例文件结构如下：
 ```bash
 .
@@ -135,17 +153,21 @@ datasets = [
 ├── test_qa.jsonl
 └── test_qa.jsonl.meta.json
 ```
-当前支持字段如下：
+#### 支持的字段
+
 - `request_count` (str or int): 最终数据集生成request_count条case，数量不足则循环填充，数量超过则截取前request_count条，不设置默认原始数据集的长度。
 - `sampling_mode` (str): 采样数据集的模式，可选值为 `shuffle`、`random`、`default`.
 - `output_config` : 控制每条请求中模型输出等相关选项。
-- `method` (str): 数据分布的类型，可选值为 `uniform`(均匀分布)、`percentage`（百分比分布）。
-- `params` (str): 数据分布设置的参数。
-- `min_value` (str or int): 生成数据最小长度，当method: uniform有效。
-- `max_value` (str or int): 生成数据最大长度，当method: uniform有效。
-- `percentage_distribute` (list): 生成输出长度的百分比分布，当method: percentage有效，格式为二维数组，其中第一个元素表示输出长度，第二个元素表示百分比。
+  - `method` (str): 数据分布的类型，可选值为 `uniform`(均匀分布)、`percentage`（百分比分布）。
+  - `params` (object): 数据分布设置的参数。
+    - `min_value` (str or int): 生成数据最小长度，当method: uniform有效。
+    - `max_value` (str or int): 生成数据最大长度，当method: uniform有效。
+    - `percentage_distribute` (list): 生成输出长度的百分比分布，当method: percentage有效，格式为二维数组，其中第一个元素表示输出长度，第二个元素表示百分比。
 
-下面分别提供百分比分布和均匀分布的配置示例：
+#### 配置示例
+
+##### 百分比分布
+
 ```json
 {
     "output_config": {
@@ -162,6 +184,9 @@ datasets = [
     "sampling_mode": "shuffle"
 }
 ```
+
+##### 均匀分布
+
 ```json
 {
     "output_config": {
@@ -179,56 +204,55 @@ datasets = [
 
 在`csv`与`jsonl`两种格式的数据集文件中，均支持以「每条请求」为粒度设置最大输出长度——只需在`jsonl`文件的每条对象或`csv`文件的每一行中新增`max_tokens`字段并赋予相应数值即可。该字段目前尚不适用于性能压测场景。
 
-示例如下:
+##### JSONL 格式示例
 
-- `.jsonl` 格式：
+- mcq类型：
 
-  - mcq类型：
+  ```json
+  {"question": "165+833+650+615=", "A": "2258", "B": "2263", "C": "2281", "answer": "B", "max_tokens": 512}
+  {"question": "368+959+918+653+978=", "A": "3876", "B": "3878", "C": "3880", "answer": "A", "max_tokens": 1024}
+  {"question": "776+208+589+882+571+996+515+726=", "A": "5213", "B": "5263", "C": "5383", "answer": "B", "max_tokens": 2048}
+  {"question": "803+862+815+100+409+758+262+169=", "A": "4098", "B": "4128", "C": "4178", "answer": "C", "max_tokens": 256}
+  ```
 
-    ```json
-    {"question": "165+833+650+615=", "A": "2258", "B": "2263", "C": "2281", "answer": "B", "max_tokens": 512}
-    {"question": "368+959+918+653+978=", "A": "3876", "B": "3878", "C": "3880", "answer": "A", "max_tokens": 1024}
-    {"question": "776+208+589+882+571+996+515+726=", "A": "5213", "B": "5263", "C": "5383", "answer": "B", "max_tokens": 2048}
-    {"question": "803+862+815+100+409+758+262+169=", "A": "4098", "B": "4128", "C": "4178", "answer": "C", "max_tokens": 256}
-    ```
+- qa类型：
 
-  - qa类型：
+  ```json
+  {"question": "165+833+650+615=", "answer": "2263", "max_tokens": 512}
+  {"question": "368+959+918+653+978=", "answer": "3876", "max_tokens": 1024}
+  {"question": "776+208+589+882+571+996+515+726=", "answer": "5263", "max_tokens": 2048}
+  {"question": "803+862+815+100+409+758+262+169=", "answer": "4178", "max_tokens": 256}
+  ```
 
-    ```json
-    {"question": "165+833+650+615=", "answer": "2263", "max_tokens": 512}
-    {"question": "368+959+918+653+978=", "answer": "3876", "max_tokens": 1024}
-    {"question": "776+208+589+882+571+996+515+726=", "answer": "5263", "max_tokens": 2048}
-    {"question": "803+862+815+100+409+758+262+169=", "answer": "4178", "max_tokens": 256}
-    ```
+##### CSV 格式示例
 
-- `.csv` 格式：
+- mcq类型：
 
-  - mcq类型：
+  ```bash
+  question,A,B,C,answer,max_tokens
+  127+545+588+620+556+199=,2632,2635,2645,B,512
+  735+603+102+335+605=,2376,2380,2410,B,1024
+  506+346+920+451+910+142+659+850=,4766,4774,4784,C,2048
+  504+811+870+445=,2615,2630,2750,B,256
+  ```
 
-    ```bash
-    question,A,B,C,answer,max_tokens
-    127+545+588+620+556+199=,2632,2635,2645,B,512
-    735+603+102+335+605=,2376,2380,2410,B,1024
-    506+346+920+451+910+142+659+850=,4766,4774,4784,C,2048
-    504+811+870+445=,2615,2630,2750,B,256
-    ```
+- qa类型：
 
-  - qa类型：
+  ```bash
+  question,answer,max_tokens
+  127+545+588+620+556+199=,2635,512
+  735+603+102+335+605=,2380,1024
+  506+346+920+451+910+142+659+850=,4784,2048
+  504+811+870+445=,2630,256
+  ```
 
-    ```bash
-    question,answer,max_tokens
-    127+545+588+620+556+199=,2635,512
-    735+603+102+335+605=,2380,1024
-    506+346+920+451+910+142+659+850=,4784,2048
-    504+811+870+445=,2630,256
-    ```
+#### 数据集及性能测评结果示例
 
-- 数据集样例及对应性能测评结果示例图：
-  - 数据集样例：
-    ![custom_dataset_example.img](../img/custom_datasets/custom_dataset_example.png)
+- 数据集样例：
+  ![custom_dataset_example.img](../img/custom_datasets/custom_dataset_example.png)
 
-  - 性能测评结果示例图：
-    ![custom_results_example.img](../img/custom_datasets/custom_results_example.png)
+- 性能测评结果示例图：
+  ![custom_results_example.img](../img/custom_datasets/custom_results_example.png)
 
 ## 2 自定义多模态数据集
 ### 数据集格式

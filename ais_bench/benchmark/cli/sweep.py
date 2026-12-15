@@ -621,12 +621,120 @@ def _build_sweep_units(base_models: List[dict], base_datasets: List[dict],
     return units
 
 
+def _make_abbr_position_resolver(base_configs: List[dict]):
+    """构造「配置里的对象 -> 基线下标」解析器。
+
+    优先按对象身份匹配；当配置中的组合与 models/datasets 不是同一批对象时，
+    回退到 abbr + 出现次序，避免同名 abbr 被折叠成同一个。
+    """
+    identity = {id(cfg): index for index, cfg in enumerate(base_configs)}
+    abbr_order: dict = {}
+    for index, cfg in enumerate(base_configs):
+        abbr_order.setdefault(cfg.get("abbr"), []).append(index)
+    cursor: dict = {}
+
+    def resolve(cfg: dict) -> Optional[int]:
+        index = identity.get(id(cfg))
+        if index is not None:
+            return index
+        abbr = cfg.get("abbr")
+        candidates = abbr_order.get(abbr) or []
+        offset = cursor.get(abbr, 0)
+        if offset >= len(candidates):
+            return None
+        cursor[abbr] = offset + 1
+        return candidates[offset]
+
+    return resolve
+
+
+def _need_single_rebuild(base_models: List[dict], base_datasets: List[dict],
+                         combinations: Optional[List[dict]]) -> bool:
+    """单档是否仍需重建显式配对。
+
+    - 配置声明了 `model_dataset_combinations`：单值覆盖（batch_size/num_prompts）
+      只有写回显式组合才会被 partitioner 采用；
+    - 多模型 + 需要模型路径的数据集：每个组合必须使用自己的 `model_path`。
+    """
+    if combinations:
+        return True
+    return len(base_models) > 1 and any(
+        _is_dataset_need_models(dataset_cfg) for dataset_cfg in base_datasets
+    )
+
+
+def _rebuild_single_combinations(models: List[dict], datasets: List[dict],
+                                 base_models: List[dict], base_datasets: List[dict],
+                                 combinations: Optional[List[dict]], cooldown: float,
+                                 explicit_cooldown: bool) -> SweepResult:
+    """单档按 (模型, 数据集) 生成显式组合。
+
+    与 `_build_sweep_units` 不同，这里按对象位置映射（失败时回退 abbr + 出现
+    次序），不建 abbr 索引，保证同名 abbr 的多条数据集（如 LLM-judge 的 SC/PQ）
+    不会互相覆盖。组合中的数据集与返回的 `datasets` 是同一批对象，便于后续
+    `_fill_dataset_configs` 写入的覆盖直接生效。
+    """
+    resolve_model = _make_abbr_position_resolver(models)
+    resolve_dataset = _make_abbr_position_resolver(datasets)
+
+    if combinations:
+        pairs: List[Tuple[int, int]] = []
+        for combo in combinations:
+            for model_cfg in combo.get("models") or []:
+                model_index = resolve_model(model_cfg)
+                if model_index is None:
+                    continue
+                for dataset_cfg in combo.get("datasets") or []:
+                    dataset_index = resolve_dataset(dataset_cfg)
+                    if dataset_index is not None:
+                        pairs.append((model_index, dataset_index))
+    else:
+        pairs = [
+            (model_index, dataset_index)
+            for model_index in range(len(base_models))
+            for dataset_index in range(len(base_datasets))
+        ]
+
+    if not pairs:
+        return SweepResult(
+            models=base_models,
+            datasets=base_datasets,
+            combinations=[],
+            manifest=None,
+            sweep_cooldown_s=cooldown if explicit_cooldown else None,
+        )
+
+    rebuilt_datasets: List[dict] = []
+    rebuilt_combinations: List[dict] = []
+    for model_index, dataset_index in pairs:
+        model_cfg = base_models[model_index]
+        dataset_copy = copy.deepcopy(base_datasets[dataset_index])
+        if _is_dataset_need_models(dataset_copy):
+            dataset_copy["model_path"] = model_cfg.get("path")
+            dataset_copy["trust_remote_code"] = model_cfg.get(
+                "trust_remote_code", False
+            )
+        rebuilt_datasets.append(dataset_copy)
+        rebuilt_combinations.append(
+            {"models": [model_cfg], "datasets": [dataset_copy]}
+        )
+
+    return SweepResult(
+        models=base_models,
+        datasets=rebuilt_datasets,
+        combinations=rebuilt_combinations,
+        manifest=None,
+        sweep_cooldown_s=cooldown if explicit_cooldown else None,
+    )
+
+
 def expand_sweep_combinations(models: List[dict], datasets: List[dict],
                               cli_args: dict,
                               combinations: Optional[List[dict]] = None) -> SweepResult:
     """组合展开（详见设计 4.4）。
 
-    - 长度 1 列表先归一为 int，单值路径只做新增字段覆盖，不产生副本/manifest/冷却字段
+    - 长度 1 列表先归一为 int，单值路径不产生 manifest/冷却字段；仅在配置声明了
+      显式配对，或存在多模型 + 需要模型路径的数据集时，才重建 (模型, 数据集) 组合
     - 多档时按组合深拷贝模型与数据集，模型 abbr 追加 `-bs{N}` 保证逐组合唯一
     - 配置已有 `model_dataset_combinations` 时沿用其配对关系（每档复制一份），
       否则按 models × datasets 全笛卡尔展开
@@ -694,11 +802,35 @@ def expand_sweep_combinations(models: List[dict], datasets: List[dict],
         pairing_warnings=pairing_warnings,
         multi_combo=is_multi,
     )
+    for warning in warnings:
+        logger.warning(warning)
+
+    # 单档（未使用多值 --batch-size/--num-prompts）：不做按 abbr 反查的组合重建，
+    # 避免同名 abbr 数据集互相覆盖；单值 --batch-size 在此覆盖，单值 --num-prompts
+    # 由 config_manager._fill_dataset_configs 处理。配置声明了显式配对，或存在
+    # 多模型 + 需要模型路径的数据集时，仍按对象位置重建组合，保证覆盖生效且
+    # 每个组合拿到自己的 model_path。
+    if not is_multi:
+        if batch_arg is not None:
+            for model_cfg in base_models:
+                model_cfg["batch_size"] = batch_arg
+        if _need_single_rebuild(base_models, base_datasets, combinations):
+            return _rebuild_single_combinations(
+                models, datasets, base_models, base_datasets,
+                combinations, cooldown, explicit_cooldown,
+            )
+        return SweepResult(
+            models=base_models,
+            datasets=base_datasets,
+            combinations=[],
+            manifest=None,
+            sweep_cooldown_s=cooldown if explicit_cooldown else None,
+        )
 
     units = _build_sweep_units(base_models, base_datasets, combinations)
 
     total_combos = len(pairs) * len(units)
-    if is_multi and total_combos > MAX_SWEEP_COMBOS:
+    if total_combos > MAX_SWEEP_COMBOS:
         raise AISBenchConfigError(
             TMAN_CODES.INVALID_ARG_VALUE_IN_CMD,
             f"Sweep expands to {total_combos} combos ({len(pairs)} batch-size value(s) x "
@@ -716,11 +848,11 @@ def expand_sweep_combinations(models: List[dict], datasets: List[dict],
             if batch_size is not None:
                 model_copy["batch_size"] = batch_size
             base_model_abbr = model_copy.get("abbr")
-            if is_multi and base_model_abbr:
+            if base_model_abbr:
                 model_copy["abbr"] = _append_batch_suffix(base_model_abbr, batch_size)
 
             dataset_copy = copy.deepcopy(dataset_cfg)
-            if is_multi and num_prompts is not None and not test_range_set:
+            if num_prompts is not None and not test_range_set:
                 reader_cfg = dataset_copy.get("reader_cfg")
                 if not isinstance(reader_cfg, dict):
                     reader_cfg = {}
@@ -774,50 +906,34 @@ def expand_sweep_combinations(models: List[dict], datasets: List[dict],
     # 展开后仍需保证每个组合的输出路径唯一：同一 (模型 abbr, 数据集 abbr) 只允许
     # 出现一次，否则 performances/<model>/<dataset>.json 会互相覆盖。
     # 多模型/多数据集笛卡尔积下同一 abbr 会在不同组合中重复出现，属正常情况。
-    # 仅多组合展开时检查：单档路径下同名数据集 abbr 会被 _merge_datasets 合并成
-    # 同一个任务、写入同一份结果文件，属既有合法行为。
-    if is_multi:
-        post_errors: List[str] = []
-        seen_outputs = {}
-        for combo_index, (model_copy, dataset_copy) in enumerate(
-                zip(combo_models, combo_datasets)):
-            output_key = (model_copy.get("abbr"), dataset_copy.get("abbr"))
-            if output_key in seen_outputs:
-                post_errors.append(
-                    f"Duplicate combo output path: model abbr '{output_key[0]}' and dataset "
-                    f"abbr '{output_key[1]}' appear in both combo "
-                    f"#{seen_outputs[output_key] + 1} and combo #{combo_index + 1}"
-                )
-            else:
-                seen_outputs[output_key] = combo_index
-        if post_errors:
-            raise AISBenchConfigError(
-                TMAN_CODES.INVALID_ARG_VALUE_IN_CMD,
-                "Sweep combo abbr conflict after expansion:\n"
-                + "\n".join(f"  - {error}" for error in post_errors),
+    # 单档路径已在上面提前返回（同名 abbr 的数据集由 _merge_datasets 合并，属既有行为）。
+    post_errors: List[str] = []
+    seen_outputs = {}
+    for combo_index, (model_copy, dataset_copy) in enumerate(
+            zip(combo_models, combo_datasets)):
+        output_key = (model_copy.get("abbr"), dataset_copy.get("abbr"))
+        if output_key in seen_outputs:
+            post_errors.append(
+                f"Duplicate combo output path: model abbr '{output_key[0]}' and dataset "
+                f"abbr '{output_key[1]}' appear in both combo "
+                f"#{seen_outputs[output_key] + 1} and combo #{combo_index + 1}"
             )
+        else:
+            seen_outputs[output_key] = combo_index
+    if post_errors:
+        raise AISBenchConfigError(
+            TMAN_CODES.INVALID_ARG_VALUE_IN_CMD,
+            "Sweep combo abbr conflict after expansion:\n"
+            + "\n".join(f"  - {error}" for error in post_errors),
+        )
 
-    for warning in warnings:
-        logger.warning(warning)
-
-    if is_multi and cli_args.get("max_num_workers", 1) > 1 and cli_args.get("mode") == "perf":
+    if cli_args.get("max_num_workers", 1) > 1 and cli_args.get("mode") == "perf":
         logger.warning(
             "Detected %d sweep combos with --max-num-workers=%s > 1: multiple tasks will "
             "hit the same service concurrently and the perf data may pollute each other; "
             "keep it serial (--max-num-workers 1)",
             len(specs),
             cli_args.get("max_num_workers"),
-        )
-
-    if not is_multi:
-        # 单值等价路径：不产生 model_dataset_combinations / manifest；
-        # 未显式给 --cooldown 时也不产生冷却字段（保持历史行为）
-        return SweepResult(
-            models=combo_models,
-            datasets=combo_datasets,
-            combinations=[],
-            manifest=None,
-            sweep_cooldown_s=cooldown if explicit_cooldown else None,
         )
 
     combinations = [

@@ -194,6 +194,16 @@ python tests/run_tests.py -p 4 # 4 processes
 pytest tests/UT/test_example.py
 ```
 
+Run lightweight smoke-framework regressions with `python3 -m pytest tests/UT/smoke_tests -q`;
+no models or Ascend hardware are required. See the [smoke guide](../../../smoke_tests/README.md)
+for persistent caching, fast/full workloads, per-case timing, concurrency and timeout controls.
+The smoke entrypoint reuses a dedicated venv outside checkout; explicit Python overrides must also be
+isolated venvs, not your main AISBench development environment. Install stages share smoke constraints,
+and only a successful `pip check` permits a cache stamp. UT CI uses a separate job venv.
+PR CI defaults to reduced functional workloads; scheduled CI always uses full workloads, and manual CI defaults to full. Set
+`AISBENCH_SMOKE_FAST=0` for original workloads. Compare the same commit/runner/mode/cache condition,
+and disclose reduced data coverage. Full smoke still needs the dedicated runner; unit tests do not establish suite speedup.
+
 ### Writing Tests
 
 - **Unit Tests**: Test functionality of single functions or classes
@@ -213,7 +223,7 @@ python3 tests/run_tests.py plugins/prefix_cache/tests \
   --output test_reports/prefix_cache
 ```
 
-CI requires, for the main repository and the `prefix_cache` plugin separately: `test_summary.txt` must exist, 0 failed cases, Total coverage ≥ 80%, Line coverage ≥ 80%, Branch coverage ≥ 60%. Per-file coverage details are in `test_reports/htmlcov/index.html`.
+Full CI runs (scheduled, manually triggered in full mode, or requested with `force-full-ut`) require, for the main repository and the `prefix_cache` plugin separately: `test_summary.txt` must exist, 0 failed cases, Total coverage ≥ 80%, Line coverage ≥ 80%, Branch coverage ≥ 60%. For a regular PR, the core unit-test job checks changed-line coverage (currently 80%). Whenever the `prefix_cache` job runs, it checks the full plugin against the Total, Line, and Branch thresholds above. Per-file coverage details are in `test_reports/htmlcov/index.html`.
 
 The `PR Quality Gate` additionally enforces: at most 1000 added lines (`large_pr`), a linked Issue (`no_issue`), at least one submitted review (`no_review`), all inline review threads resolved (`review_opened`), `tests/UT/` changes for Feature PRs or Bugfix PRs with more than 50 added lines (`no_UT`), and at least one PR Type option checked from the template (`no_template`). After fixing, push a new commit or comment `/pr_check` on the PR to re-run the gate.
 

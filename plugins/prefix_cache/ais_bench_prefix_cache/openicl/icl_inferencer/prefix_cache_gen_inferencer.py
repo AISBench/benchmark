@@ -70,6 +70,8 @@ class PrefixCacheGenInferencer(GenInferencer):
             row = source[index]
             for field in ("dp_rank", "group_id", "lane_sequence", "cache_mode"):
                 data[field] = row[field]
+            if "shared_prefix_tokens" in row:
+                data["shared_prefix_tokens"] = row["shared_prefix_tokens"]
             logger.debug(
                 "[aisbench-inferencer] route attached index=%d group_id=%s dp_rank=%s lane_sequence=%s cache_mode=%s max_out_len=%s",
                 index,
@@ -86,10 +88,13 @@ class PrefixCacheGenInferencer(GenInferencer):
         # 仅 cold 模式需要串行：按 lane 放行，保证同组请求命中彼此写入的前缀缓存。
         # shared_prefix_tokens=0（纯 P）没有共享前缀，不存在 lane 顺序依赖，
         # 必须跳过串行，否则 batch_size 配置会被逐 lane 串行完全抵消。
-        shared_prefix_tokens = int(data.get("shared_prefix_tokens") or 0)
+        raw_shared_prefix_tokens = data.get("shared_prefix_tokens")
+        shared_prefix_tokens = (
+            None if raw_shared_prefix_tokens is None else int(raw_shared_prefix_tokens)
+        )
         if data.get("cache_mode") != "cold" or shared_prefix_tokens == 0:
             logger.debug(
-                "[aisbench-inferencer] request dispatch cache_mode=%s group_id=%s dp_rank=%s lane_sequence=%s serialized=false shared_prefix_tokens=%d",
+                "[aisbench-inferencer] request dispatch cache_mode=%s group_id=%s dp_rank=%s lane_sequence=%s serialized=false shared_prefix_tokens=%s",
                 data.get("cache_mode"),
                 data.get("group_id"),
                 data.get("dp_rank"),

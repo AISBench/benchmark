@@ -136,6 +136,8 @@
      > 🔗 数据集主页链接[https://example.com/mydataset](https://example.com/mydataset)
      ```
 
+     如果提供英文版，请将 `README_en.md` 放在数据集的 `README.md` 同一目录中，以便示例中的 English 链接生效。如果只提供一种语言，请删除示例中的语言切换行。
+
    - **数据集部署**：详细说明数据集的下载和部署步骤，包括：
      - 数据集的下载链接或获取方式
      - 部署路径和目录结构要求

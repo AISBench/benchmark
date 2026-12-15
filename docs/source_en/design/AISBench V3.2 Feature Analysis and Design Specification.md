@@ -71,7 +71,7 @@ Implement based on open-source datasets and adapt existing tool capabilities.
 - End-to-end infer + eval pass for each submodule; complete log and result persistence; clear error messages for failure scenarios.
 
 ##### End-to-End / Official Alignment
-- SWE-Bench：pass@5 与官方方法差异 < 1%（给定验收模型与子集）。
+- SWE-Bench: for the specified acceptance model and subset, the pass@5 result differs from the official method by less than 1%.
 
 ##### Acceptance Checkpoints (Verified via Testing)
 - Cover data standardization, pipeline integration, evaluator and audit output for each submodule respectively (see internal requirement breakdown).
@@ -84,17 +84,17 @@ Same as above: pull images, mount workspace, run per-case scripts, parse results
 
 sequenceDiagram
   participant AIS as AISBench
-  participant DS as 数据集CSV或JSONL
+  participant DS as Dataset (CSV or JSONL)
   participant PJ as patch JSON
-  participant Dock as Docker或Modal
-  participant TS as run_script与parser
-  AIS->>DS: 加载样本元数据
-  AIS->>PJ: 读取预测patch
-  AIS->>Dock: 启动容器dockerhub_tag
-  Dock->>TS: 执行run_script
-  TS->>AIS: 测试结果与日志
-  AIS->>AIS: FAIL或PASS覆盖判定
-  AIS->>AIS: eval_results与审计落盘
+  participant Dock as Docker or Modal
+  participant TS as run_script and parser
+  AIS->>DS: Load sample metadata
+  AIS->>PJ: Read predicted patch
+  AIS->>Dock: Start container using dockerhub_tag
+  Dock->>TS: Execute run_script
+  TS->>AIS: Test results and logs
+  AIS->>AIS: Determine FAIL or PASS coverage
+  AIS->>AIS: Persist eval_results and audit records
 
 ##### Data Reading & Field Standardization
 

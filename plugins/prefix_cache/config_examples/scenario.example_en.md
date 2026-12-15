@@ -87,11 +87,25 @@ With `block_size=16` and `seed_blocks=1`, each request contains a 16-token uniqu
 }
 ```
 
+Parquet can be read directly, without converting to JSONL. For MRCR `8needle`:
+
+```json
+"corpus": {
+  "path": "/path/to/MRCR/8needle/8needle_0.parquet",
+  "field": "prompt",
+  "selection": {"mode": "indices", "values": [0]},
+  "suffix_mode": "source_tail"
+}
+```
+
+Parquet streams the `field` column and uses 0-based row indices. If a cell is a JSON-encoded message array/object (as MRCR's `prompt` is), it is decoded automatically and messages are joined as `role: content`. `source_tail` uses the ending of the corpus case backing the canonical prefix as the natural suffix, preserving the case's original ending. Each group's prefix must come from one case long enough to cover prefix+suffix, so this example pins one row with `indices`; the group-marker fallback used for first-Block collisions is not supported.
+
 | Field | Default | Purpose |
 |---|---|---|
-| `path` | `./GSM8K.jsonl` | GSM8K JSONL path; every non-empty line must be an object. |
-| `field` | `question` | Field containing natural-language text; standard answers are not concatenated. |
+| `path` | `./GSM8K.jsonl` | JSONL or Parquet corpus path; Parquet reads the `field` column and uses 0-based row indices. |
+| `field` | `question` | Field containing natural-language text; standard answers are not concatenated. The value may be a string, a list of strings, or a `[{role, content}]` message list; messages are joined as `role: content`. |
 | `selection` | `{"mode":"random"}` | Selects canonical-prefix and natural-suffix samples. |
+| `suffix_mode` | `records` | Natural-suffix source: `records` rotates through selected corpus records; `source_tail` uses the ending of the case backing each canonical prefix and requires one case per group that covers prefix+suffix, without the marker fallback. |
 
 Questions are trimmed and consecutive whitespace is collapsed. `question_sha256` is computed from the normalized UTF-8 text.
 
@@ -487,6 +501,8 @@ Each row writes `question`, then `answer`, then the optional `max_tokens`/`outpu
 | `dp_rank`, `lane_sequence` | Cold target DP and lane sequence; null when not applicable. |
 | `target_input_tokens`, `actual_input_tokens`, `max_tokens` | Configured/retokenized input and output lengths. |
 | `shared_prefix_tokens`, `seed_tokens`, `natural_suffix_tokens` | Three prompt components. |
+| `suffix_padding_tokens` | Optional suffix repair padding, excluded from `natural_suffix_tokens`; omitted when zero. |
+| `boundary_repairs` | Optional repairs affecting the shared prefix or suffix; omitted when empty. |
 | `question`, `answer` | Final prompt and AISBench placeholder (`none`). |
 | `gsm_indices`, `gsm_hashes` | Natural-suffix corpus rows and normalized-question hashes. |
 | `canonical_prefix_sha256`, `seed_sha256` | Group prefix and unique-seed fingerprints. |
@@ -496,6 +512,8 @@ Each row writes `question`, then `answer`, then the optional `max_tokens`/`outpu
 | `divergence_block_sha256`, `divergence_unique`, `collision_status` | Difference fingerprint, uniqueness check, and collision result. |
 
 ## 16. Complete Manifest fields
+
+Optional `groups.<group_id>.boundary_repairs` records repairs to the single Group master shared by all requests. Entries contain `region`, zero-based half-open `start_token`/`end_token`, `removed_head_tokens`, `removed_tail_tokens`, `padding_tokens`, `padding_token_id`, and `attempts`. The same field in a full row may also contain `region="suffix"` repairs. Each failing boundary has at most 64 attempts and may replace up to 32 tokens across both segment edges, preserving length and passing full token round-trip validation. Corpus row/hash provenance refers to source material before repair, not artificial padding. Input length equals shared prefix + seed + natural suffix + optional suffix padding. No new Scenario settings are required.
 
 | Field | Meaning |
 |---|---|
@@ -545,7 +563,9 @@ Artifact metadata uses `name`, `path`, `rows` (JSONL only), `bytes`, and `sha256
 
 `runtime.phases` normally lists `precheck`, `reset`, optional `warmup`, `baseline`, `formal`, and `after`. `runtime.precheck` records success, recognized DP ranks, and matched metric names. `runtime.warmup[]` records Group, DP, success, and elapsed seconds. `runtime.aisbench_exit_code` is the child process code.
 
-`metrics_baseline` is captured after reset/warmup and before formal perf; `metrics_after` is captured afterward. Both include metric names, per-DP cumulative `queries`/`hits`, instantaneous `kv_cache_usage`, and raw Prometheus text. Formal counters use `after - baseline`; KV gauges are not subtracted.
+`metrics_baseline` is captured after reset/warmup and before formal perf; `metrics_after` is captured afterward. Both include metric names, per-DP cumulative `queries`/`hits`, instantaneous `kv_cache_usage`, structured `spec_decode` values, and raw Prometheus text. Formal counters use `after - baseline`; KV gauges are not subtracted.
+
+Speculative-decoding counters use the same delta treatment. The parser accepts `vllm:spec_decode_num_drafts[_total]`, `vllm:spec_decode_num_{draft,accepted,emitted}_tokens[_total]`, plus optional gauges. `actual.spec_decode` contains `global_drafts`, `global_draft_tokens`, `global_accepted_tokens`, `global_emitted_tokens`, `global_draft_acceptance_rate = accepted/draft_tokens`, `global_mean_acceptance_length = 1 + accepted/drafts`, and `global_efficiency` (`emitted/draft_tokens`, or `(accepted + drafts)/draft_tokens` when `emitted_tokens` is absent), plus `by_dp.<rank>.before/after/deltas` and per-rank rates. Only `draft_tokens` and `accepted_tokens` are required counters; missing optional counters (`drafts`, `emitted_tokens`) are reported in `by_dp.<rank>.missing_optional` and do not downgrade `status`. `status` is `ok`, `partial`, `counter_regressed`, `no_activity`, or `unavailable`; absent metrics never abort the run. Optional gauges `vllm:spec_decode_draft_acceptance_rate` and `vllm:spec_decode_efficiency` are stored in the snapshots but the actual rates are always recomputed from counter deltas.
 
 `runtime.kv_cache_polling` records interval, successful sample count, elapsed samples, per-DP average/peak/sample count, and global average/peak. `poll_interval_seconds=0` disables it; a failed sample is skipped.
 
