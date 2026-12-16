@@ -121,6 +121,17 @@ class TestSimpleQAVerifiedJudgeEvaluator(unittest.TestCase):
             evaluator.score(predictions=["A"], references=["u1", "u2"]),
         )
 
+    def test_content_length_mismatch(self):
+        evaluator = SimpleQAVerifiedJudgeEvaluator()
+        result = evaluator.score(
+            predictions=["A", "B"],
+            references=["u1", "u2"],
+            content=["A"],
+        )
+        self.assertEqual(
+            result, {"error": "predictions and content have different length"}
+        )
+
 
 class TestSimpleQAVerifiedJDGDataset(unittest.TestCase):
     def test_prefer_final_content(self):

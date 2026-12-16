@@ -161,6 +161,8 @@ class SimpleQAVerifiedJudgeEvaluator(BaseEvaluator):
     def score(self, predictions, references, content=None):
         if len(predictions) != len(references):
             return {"error": "predictions and references have different length"}
+        if content is not None and len(content) != len(predictions):
+            return {"error": "predictions and content have different length"}
 
         if content is None:
             judge_outputs = predictions
