@@ -71,50 +71,92 @@ class TestRegistry(unittest.TestCase):
     @patch('ais_bench.benchmark.registry.entry_points')
     def test_get_plugin_locations_uses_physical_packages_without_import(
             self, mock_entry_points):
-        """Discovery filters missing modules and never executes submodule code."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            valid_root = root / 'valid_plugin'
-            missing_root = root / 'missing_plugin'
-            (valid_root / 'models').mkdir(parents=True)
-            missing_root.mkdir()
+        """Discovery filters missing modules and never executes submodule code.
 
+        The module-level ``_plugin_load_cache`` is isolated with ``patch.dict``
+        so a cached load result (especially ``_LOAD_FAILED`` for the broken
+        plugin) does not survive into a later run in the same process: without
+        isolation the second run skips ``entry_point.load()`` entirely, the
+        broken plugin never warns again, and ``assertLogs`` fails.
+        """
+        with patch.dict(_plugin_load_cache, {}, clear=True):
+            with tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                valid_root = root / 'valid_plugin'
+                missing_root = root / 'missing_plugin'
+                (valid_root / 'models').mkdir(parents=True)
+                missing_root.mkdir()
+
+                valid_entry_point = MagicMock()
+                valid_entry_point.value = 'valid_plugin:register'
+                valid_entry_point.load.return_value = SimpleNamespace(
+                    __name__='valid_plugin', __path__=[str(valid_root)])
+                missing_entry_point = MagicMock()
+                missing_entry_point.value = 'missing_plugin:register'
+                missing_entry_point.load.return_value = SimpleNamespace(
+                    __name__='missing_plugin', __path__=[str(missing_root)])
+                broken_entry_point = MagicMock()
+                broken_entry_point.name = 'broken_plugin'
+                broken_entry_point.value = 'broken_plugin_pkg:register'
+                broken_entry_point.load.side_effect = RuntimeError('broken plugin')
+                mock_entry_points.return_value.select.return_value = [
+                    valid_entry_point,
+                    missing_entry_point,
+                    broken_entry_point,
+                ]
+
+                # assertLogs must enter before __import__ is patched, otherwise its
+                # own lazy import is captured by the mock.
+                with self.assertLogs('ais_bench', level='WARNING') as log_ctx:  # noqa: SIM117
+                    with patch('builtins.__import__') as mock_import:
+                        locations = get_plugin_locations('models')
+
+            self.assertEqual(locations, ['valid_plugin.models'])
+            mock_entry_points.return_value.select.assert_called_once_with(
+                group='ais_bench.benchmark_plugins')
+            valid_entry_point.load.assert_called_once_with()
+            missing_entry_point.load.assert_called_once_with()
+            broken_entry_point.load.assert_called_once_with()
+            mock_import.assert_not_called()
+            broken_logs = [line for line in log_ctx.output if 'broken_plugin' in line]
+            self.assertTrue(broken_logs)
+            self.assertTrue(any('broken_plugin_pkg:register' in line for line in broken_logs))
+            self.assertTrue(any('broken plugin' in line for line in broken_logs))
+            self.assertTrue(any('unavailable' in line for line in broken_logs))
+
+    @patch('ais_bench.benchmark.registry.entry_points')
+    def test_get_plugin_locations_physical_packages_is_idempotent(
+            self, mock_entry_points):
+        """Two consecutive runs in the same process both warn for the broken
+        plugin, because the load cache is not polluted by the first run."""
+        def _setup_entry_points():
+            valid_root = Path(tempfile.mkdtemp()) / 'valid_plugin'
+            (valid_root / 'models').mkdir(parents=True)
             valid_entry_point = MagicMock()
             valid_entry_point.value = 'valid_plugin:register'
             valid_entry_point.load.return_value = SimpleNamespace(
                 __name__='valid_plugin', __path__=[str(valid_root)])
-            missing_entry_point = MagicMock()
-            missing_entry_point.value = 'missing_plugin:register'
-            missing_entry_point.load.return_value = SimpleNamespace(
-                __name__='missing_plugin', __path__=[str(missing_root)])
             broken_entry_point = MagicMock()
             broken_entry_point.name = 'broken_plugin'
             broken_entry_point.value = 'broken_plugin_pkg:register'
             broken_entry_point.load.side_effect = RuntimeError('broken plugin')
             mock_entry_points.return_value.select.return_value = [
-                valid_entry_point,
-                missing_entry_point,
-                broken_entry_point,
-            ]
+                valid_entry_point, broken_entry_point]
+            return valid_entry_point, broken_entry_point
 
-            # assertLogs must enter before __import__ is patched, otherwise its
-            # own lazy import is captured by the mock.
-            with self.assertLogs('ais_bench', level='WARNING') as log_ctx:  # noqa: SIM117
-                with patch('builtins.__import__') as mock_import:
-                    locations = get_plugin_locations('models')
-
-        self.assertEqual(locations, ['valid_plugin.models'])
-        mock_entry_points.return_value.select.assert_called_once_with(
-            group='ais_bench.benchmark_plugins')
-        valid_entry_point.load.assert_called_once_with()
-        missing_entry_point.load.assert_called_once_with()
-        broken_entry_point.load.assert_called_once_with()
-        mock_import.assert_not_called()
-        broken_logs = [line for line in log_ctx.output if 'broken_plugin' in line]
-        self.assertTrue(broken_logs)
-        self.assertTrue(any('broken_plugin_pkg:register' in line for line in broken_logs))
-        self.assertTrue(any('broken plugin' in line for line in broken_logs))
-        self.assertTrue(any('unavailable' in line for line in broken_logs))
+        for run in range(2):
+            with self.subTest(run=run), \
+                    patch.dict(_plugin_load_cache, {}, clear=True):
+                valid_ep, broken_ep = _setup_entry_points()
+                with self.assertLogs('ais_bench', level='WARNING') as log_ctx:
+                    with patch('builtins.__import__'):
+                        locations = get_plugin_locations('models')
+                self.assertEqual(locations, ['valid_plugin.models'])
+                # The broken plugin loads (and warns) on every run, not just
+                # the first: the cache is cleared between runs.
+                broken_ep.load.assert_called_once_with()
+                self.assertTrue(any(
+                    'broken_plugin' in line for line in log_ctx.output))
 
     @patch('ais_bench.benchmark.registry.entry_points')
     def test_get_plugin_locations_warns_once_across_registries(self, mock_entry_points):
