@@ -1,15 +1,15 @@
 ---
-name: AISBench-pd-performance
-description: 使用 benchmark 仓库原生 AISBench 执行纯 Prefill 与纯 Decode 性能测试和自动寻优。用户要求纯P、纯D、max_out_len=1、prefix cache 100%、TTFT或TPOT目标测试时使用；寻优 CASE 默认稳态；不用于精度评测或PD混合负载。
+name: aisbench-pd-performance
+description: 使用 benchmark 仓库原生 AIS-bench 执行纯 Prefill 与纯 Decode 性能测试和自动寻优。用户要求纯P、纯D、max_out_len=1、prefix cache 100%、TTFT或TPOT目标测试时使用；寻优 CASE 默认稳态；不用于精度评测或PD混合负载。
 ---
 
-# AISBench 纯 P / 纯 D 性能寻优
+# AIS-bench 纯 P / 纯 D 性能寻优
 
 ## 1. 执行边界
 
-- 在 `benchmark` 仓库根目录、具备 AISBench 运行依赖的 Linux 环境执行。
+- 在 `benchmark` 仓库根目录、具备 AIS-bench 运行依赖的 Linux 环境执行。
 - 使用仓库原生 `ais_bench` CLI、模型配置和数据集配置。纯 P 和纯 D 均优先使用仓库内 `plugins/prefix_cache` 插件：纯 P 用唯一全长 seed + cold 模式生成精确 token 数据集，纯 D 用 warmup 模式和缓存验证。
-- AISBench 是压测客户端，不代替用户启动模型服务。先检查服务、模型名、tokenizer、API 路径和测试授权。
+- AIS-bench 是压测客户端，不代替用户启动模型服务。先检查服务、模型名、tokenizer、API 路径和测试授权。
 - 接口与本文不一致时，以当前仓库源码、`ais_bench --help` 和 `ais-bench-prefix-cache --help` 为准，不混用其他版本参数。
 - 每个试验使用独立目录并串行执行；最终按 8 的固定目录覆盖旧结果，不散落时间戳目录。
 - 先做小规模连通性测试，再开始寻优。服务配置、模型、输入长度、输出长度、请求数和统计口径在同一 CASE 内保持不变。
@@ -50,7 +50,7 @@ ais-bench-prefix-cache --help
 | 字段 | 要求 |
 |---|---|
 | `case_id`、`mode` | `mode` 为 `pure_p` 或 `pure_d` |
-| 服务配置 | 地址、端口或完整 URL、模型名、tokenizer 路径、API 类型、DP rank 数、Prefix Cache block_size、目标实例 `max-num-seqs`。纯 P 用 prefill 实例 URL，纯 D 用 decode 实例 URL；proxy 不作为纯 P/D 正式入口 |
+| 服务配置 | 地址、端口或完整 URL、模型名、tokenizer 路径、API 类型、DP rank 数、Prefix Cache block_size（先读启动参数，读不到再向用户确认，用户不确定时默认 128，见 §2.1）、目标实例 `max-num-seqs`。纯 P 用 prefill 实例 URL，纯 D 用 decode 实例 URL；proxy 不作为纯 P/D 正式入口 |
 | 输入/输出长度 | `k=1024`；纯 P 输入按用户值（4k→4096）、输出固定为 1；纯 D 输出必须大于 1（1k→1024），严格 100% 缓存模式输入默认 `k×block_size+1`（4k→4097） |
 | `N` | 每次试验正式请求总数；未指定时普通 case = 4×K，稳态 case = 10×K；显式 N 优先 |
 | 并发搜索 | 初始并发、候选序列或步长、最大并发、最大试验轮数。未提供时按 §2.1：初始 K=1、2 倍增长、最大 K=目标实例 `max-num-seqs`、最大轮数 12 |
@@ -68,7 +68,7 @@ ais-bench-prefix-cache --help
 
 | 用户输入 | 归一化规则 | 必须提示/记录 |
 |---|---|---|
-| “4k 输入” | 纯 P：`4096`；纯 D 严格 100% 缓存：`4097 = 4×1024+1`，即 `k×block_size+1` | 纯 D 若坚持 `4096`，token 级命中上限只有 `(4096/128-1)×128/4096=96.875%`，必须显式放宽 100% 目标 |
+| “4k 输入” | 纯 P：`4096`；纯 D 严格 100% 缓存：`4097 = 4×1024+1`，即 `k×block_size+1` | 纯 D 若坚持 `4096`，以 `block_size=128` 为例，token 级命中上限只有 `(4096/128-1)×128/4096=96.875%`，必须显式放宽 100% 目标 |
 | “1k 输出” | `1024`（`k=1024`）；用户显式写 `1000` 时才用 `1000` | 纯 P 输出固定为 `1`，不适用“1k 输出” |
 | “TTFT ≤ 5s” | TTFT Average ≤ `5000 ms`，硬上界 | P99/P90 仅辅助；不得用容差把超过目标的点判为通过 |
 | “TPOT ≤ 20ms” | TPOT Average ≤ `20 ms`，硬上界 | 纯 D 先做 `TPOT_floor ≈ 权重字节数 / HBM 带宽` 可行性预检，再跑 K=1 探底；K=1 已超则报告“边界外/硬件到顶” |
@@ -79,11 +79,22 @@ ais-bench-prefix-cache --help
 
 `max-num-seqs` 从目标 vLLM 实例的启动参数或 `/proc/<pid>/cmdline` 读取，并写入报告；不要硬编码某个数字；`/metrics` 不保证暴露该值。纯 P 和纯 D 分别读取各自实例的值，不跨实例相加；DP>1 时按 `dp_size × max-num-seqs` 计算总并发上限并在报告中记录。
 
+`tokenizer.block_size` 默认优先从目标实例的启动参数（如 `--block-size`）或 `/proc/<pid>/cmdline` 读取，并显式写入每次试验的 `scenario.json` 与报告；若启动参数中未指定或无法读取，先向用户确认实际数值；若用户也不确定，最后默认使用 `128` 并在报告中注明来源，不得静默沿用插件默认值 `16`。
+
 PD 分离部署：纯 P 正式测试直连 prefill 实例，纯 D 直连 decode 实例；proxy 只做端到端。若只能拿到 proxy URL，先询问内部 P/D URL；proxy 没有 `/metrics` 或 `/reset_prefix_cache` 时，缓存证据记为 `UNVERIFIED`，严格纯 D 候选无效。
 
 纯 D 目标低于硬件估算下限时，不要静默进入全量搜索：按 §5.3 先跑 K=1，若 K=1 已超上界，报告“边界外/硬件到顶”。
 
 `N` 选取须先估算单轮时长：纯 P 约 `N × 输入长度 / 实测 prefill 吞吐`；纯 D 约 `(N/K) × 输出长度 × TPOT + 预热时长`。例如输出 1k、TPOT 30ms、N=50 时单轮约 6 分钟；`N` 过大会拖慢整个并发搜索。
+
+### 2.2 专家经验（搜索加速，可选）
+
+以下为可选加速策略，仅在 CASE/用户允许基于同型号经验设定起始并发时使用；采用后必须在报告中记录 `initial_k`、`max_k`、`max_rounds` 与依据，且不豁免 §4 / §5.3 的包围区间二分、最终候选复核、缓存证据等硬规则。
+
+- **推荐起始并发 `K=8`**：同类机型/模型（27B 级、4k 输入、PD 分离 1P1D）历史边界通常在 K≈16~20。从 K=8 起步按 2 倍爬升（8→16→32…），比从 K=1 起步省 3~4 档（纯 D 约省 20 分钟）。
+- **纯 D 必须保留 K=1 探底**：TPOT_floor 可行性预检与"边界外/硬件到顶"判定依赖 K=1（§5.3），不能因加速跳过；推荐路径为 `K=1 探底 → 直接跳到 K=8 爬升`（跳过 2/4 两档）。
+- **纯 P 从 8 起爬升时建议补 1~2 个低并发基线点**（K=1 或 K=2），用于展示 TTFT 随并发变化曲线；若 K=8 已超上界，向下按 8→4→2→1 二分收敛，不丢正确性。
+- **边界逻辑不变**：命中"低并发 PASS、高并发 FAIL"后仍按 §4 / §5.3 对区间内未测整数做二分；加速只改变起始点，不改变验收口径与停止条件。
 
 ## 3. 原生配置和命令
 
@@ -95,12 +106,13 @@ PD 分离部署：纯 P 正式测试直连 prefill 实例，纯 D 直连 decode 
 
 | 配置 | 纯 P 要求 |
 |---|---|
+| `tokenizer.block_size` | 按 §2.1 获取的服务端实际值（先读启动参数→向用户确认→用户不确定时默认 `128`），显式写入 `scenario.json` |
 | `requests.count` | `N` |
 | `requests.input_length` | 固定目标输入长度（如 4096） |
 | `requests.output_length` | 固定 `1` |
 | `prefix_cache.mode` | `cold` |
 | `prefix_cache.target_hit_rate` | `0.0` |
-| `prefix_cache.seed_blocks` | `input_length / block_size`（4096/128=32） |
+| `prefix_cache.seed_blocks` | `input_length / block_size`（如 `block_size=128` 时 `4096/128=32`） |
 | `prefix_cache.minimum_non_shared_length` | `input_length`（4096） |
 | `aisbench.model.batch_size` | 当前并发 `K` |
 | `aisbench.model.max_out_len` | `1` |
@@ -112,6 +124,7 @@ PD 分离部署：纯 P 正式测试直连 prefill 实例，纯 D 直连 decode 
 - 稳态不要通过 `extra_args` 传 `--summarizer`；插件按 `aisbench.steady_state` 生成 `StablePerfMetricCalculator`，普通 case 生成 `DefaultPerfMetricCalculator`。
 - `seed_blocks` 覆盖整个输入，`shared_prefix_tokens=0`，每条请求都是唯一的全长 seed；不能沿用默认 `seed_blocks=1`，否则 3968 token 的共享前缀会在 cold 模式下命中缓存，TTFT/QPS 不再是纯 P。
 - cold 模式会 reset 缓存；`shared_prefix_tokens=0` 时 inferencer 跳过逐 lane 串行，`batch_size` 才能真正形成并发（修复前平均并发会被压到 1）。
+- **若服务端 `/reset_prefix_cache` 不可用**（返回 404 或 openapi 无该端点，且 `assume_empty_cache=true` 容忍 reset 失败），服务端前缀缓存不会被真正清空。此时必须保证**每次 run 使用不同的 `run.random_seed`**（如 `int(time.time())`），使每条请求的唯一全长 seed 跨 run 不重复；否则相同 seed 生成的 seed 前缀会在下一次 run 命中残留缓存，实测命中率 >0，该试验无效。重跑同一 CASE 复核时同样适用。
 - 检查 `full.jsonl` 的 `actual_input_tokens` 和性能 CSV 的 `InputTokens` 都等于配置的 `input_length`；实测命中率必须为 0.00%。
 
 示例 Scenario 片段：
@@ -149,7 +162,7 @@ ais-bench-prefix-cache run --scenario "$SCENARIO"
 
 ### 3.2 原生结果读取
 
-原生 AISBench 结果通常位于：
+原生 AIS-bench 结果通常位于：
 
 ```text
 <work_dir>/<timestamp>/performances/<model_abbr>/
@@ -164,6 +177,19 @@ ais-bench-prefix-cache run --scenario "$SCENARIO"
 <run_dir>/result/<run_id>.analysis.json / .full.jsonl / .requests.jsonl / .manifest.json
 <run_dir>/aisbench/<timestamp>/performances/<run_id>-vllm/<run_id>.csv|json
 ```
+
+插件实际输出拆为**两个目录**，收集结果时必须同时拉取，缺任意一个都会导致缓存证据或性能数据不完整：
+
+```text
+<out_dir>/                                  # 脚本 run.output_dir 指定目录
+├── aisbench/<timestamp>/performances/<run_id>/<run_id>.csv|json|_details.jsonl   # 性能数据
+└── render/                                 # 按需生成的 PNG（自建 renderer）
+<out_dir>_<timestamp>/                      # 插件附加时间戳的 run 目录
+├── result/<run_id>.analysis.json / .full.jsonl / .requests.jsonl / .manifest.json  # 缓存证据、请求明细
+└── log/                                    # prepare/inspect/run 日志
+```
+
+- 只拉取 `<out_dir>/` 会漏掉 `analysis.json`（缓存命中率证据），只拉取 `<out_dir>_<timestamp>/` 会漏掉性能 CSV/JSON；应按 `<out_dir>` 的父级整目录（或同时拉取两个目录）收集。
 
 - 纯 P 检查 `full.jsonl` 的 `actual_input_tokens` 和性能 CSV 的 `InputTokens` 都等于配置的 `input_length`；`analysis.json` 的实测命中率必须为 0.00%。
 
@@ -209,6 +235,7 @@ ais-bench-prefix-cache run --scenario "$SCENARIO"
 
 | 配置 | 要求 |
 |---|---|
+| `tokenizer.block_size` | 按 §2.1 获取的服务端实际值（先读启动参数→向用户确认→用户不确定时默认 `128`），显式写入 `scenario.json` |
 | `prefix_cache.mode` | `warmup` |
 | `prefix_cache.target_hit_rate` | 默认 seed 模式：设为目标；100% 整 prompt 模式：可设 `1.0`，但 token 级理论上限约 99.98%，`target_reachable=false` 属预期；也可直接设为公式上限 |
 | `prefix_cache.seed_blocks` / `minimum_non_shared_length` | 默认 `1` / `≥block_size×seed_blocks`（防伪共享 seed）；100% 整 prompt 模式设 `0` / `0`（无 seed、无自然后缀） |
@@ -314,10 +341,23 @@ ais-bench-prefix-cache run --scenario "$SCENARIO"
 2. 全部试验记录及被剔除结果的原因。
 3. 纯 P 的 `A/B/C`（最终 K 的实测 QPS、最终并发 K、完成请求数）、TTFT Average、总请求数、stage（`total`/`stable`）及与目标上界的对比；同时报告 `InputTokens` 是否等于配置输入长度（无 decode 漂移）和实际缓存命中率是否为 0.00%。
 4. 纯 D 的最终并发、TPOT Average、QPS、总请求数、stage、理论/实测缓存命中率、实际输入 token 数、完整块数与尾 token 数、各 DP rank 证据及目标对比；注明实测命中率是否已扣除 warmup。
-5. 最终结果对应的 AISBench JSON、CSV、配置快照、日志和插件结果路径。
+5. 最终结果对应的 AIS-bench JSON、CSV、配置快照、日志和插件结果路径。
 6. 搜索是否触及边界、测量波动、未验证项和限制。若目标低于硬件估算下限，报告 TPOT 可行性预检结果；若 K=1 已超上界，明确写“边界外/硬件到顶”。不得将边界内最优表述为全局最优；不得将共享前缀配置表述为实测缓存命中率；不得把 token 级 99.98% 表述为 token 级 100%，也不得把块级 100% 表述为 token 级 100%。
 
 ## 8. 结果展示与落盘
+
+### 8.0 配套脚本（scripts/，与 skill.md 同目录）
+
+本 skill 自带三个配套脚本，位于 `scripts/` 下（与 skill.md 同目录，即 `.agents/skills/aisbench-auto-optimization-of-performance/scripts/`）。按执行阶段使用，调用时以 skill.md 所在目录为基准的相对路径为 `scripts/<脚本名>.py`：
+
+| 脚本 | 作用 | 使用步骤 / 时机 | 调用示例 |
+|---|---|---|---|
+| `scripts/test_runner.py` | **主测试执行器**：paramiko 连接设备 → 按并发搜索算法（K=1 或 §2.2 的 initial_k=8 起步、2 倍增长、包围区间二分、断点续跑）逐档执行（写 scenario → prepare → inspect → 纯D 额外 validate → run）→ 容器内渲染 PNG → 拉取结果 → 生成本档 `result.json` / raw / `report.md` / PNG | §4 纯P 寻优、§5 纯D 寻优的**每一档**（每个 K）执行；也用于 §4.8 / §5.3 的**最终候选复核**（`--force-k`）；`state_{mode}.json` 记录进度，中断后可续跑 | `python scripts/test_runner.py --mode purep`（或 `pured`）；`--force-k 16` 复核 K=16 |
+| `scripts/finalize.py` | **结果汇总**：扫描各档 `result.json` → 合并为 `rows.json` → 写序列级 `report.md`（元信息 → 全表带★最佳 → 结论 → 数据分析 → 产物清单） | §8.1 / §8.3 的**搜索结束后**汇总落盘；新增或复核档后均可重跑，覆盖旧 report | `python scripts/finalize.py` |
+| `scripts/compare_rows.py` | **数据对比**：读取多个 `rows.json` / `result.json`（`--dirs` 或 `--rows`）→ 生成 `compare.md` 对比表（来源/K/TTFT or TPOT/QPS/命中率/状态） | §8.5 交付展示**之前**：多轮、多模型、多配置、多日期横向对比；目录内有 `rows.json` 时自动只取 `rows.json` 避免重复行 | `python scripts/compare_rows.py --dirs <目录1> <目录2> --out compare.md` |
+
+- 三个脚本均在本机（Windows）运行，设备连接使用 paramiko（不用 git ssh）；远端依赖已在容器内按 §1 安装。
+- 执行顺序建议：`test_runner.py`（逐档执行）→ `finalize.py`（汇总）→ `compare_rows.py`（跨轮次/配置对比）→ 按 §8.5 投递交付。
 
 ### 8.1 固定目录
 
@@ -367,25 +407,10 @@ ais-bench-prefix-cache run --scenario "$SCENARIO"
 
 另附元数据：`mode`、`stage`（`total`/`stable`）、`K`、`N`、`npu_num`、`model_key`、`hw_combo`、`target_metric`、`target_ms`、`target_status`、`expected_input_len`、`input_len_status`、`theoretical_hit_rate`、`max_num_seqs`、`initial_k`、`max_k`、`max_rounds`、`source_*`。
 
-### 8.3 内置 renderer
+### 8.3 结果落盘与 rows.json 合并
 
-```bash
-python3 .agents/skills/aisbench-auto-findbestperfermence/scripts/render_result.py \
-  --perf-csv  <run>/aisbench/<ts>/performances/<abbr>/<abbr>.csv \
-  --perf-json <run>/aisbench/<ts>/performances/<abbr>/<abbr>.json \
-  --analysis-json <run>/result/<run_id>.analysis.json \
-  --out-dir <固定档目录> \
-  --mode pure_p|pure_d \
-  --stage auto \
-  --k <K> --n <N> --npu-num <卡数> \
-  --context-len <max_model_len> \
-  --expected-input-len <输入长度> \
-  --target-ms <目标> \
-  --title "<标题>"
-```
-
-- `--stage auto` 优先 `stable`，否则 `total`；稳态 CASE 必须能选到 `stable`。
-- renderer 生成 `result.json`、`aisbench_result.png`、`aisbench_metrics.png`、`report.md`，并复制 raw JSON/CSV/analysis；`--stdout` 可再复制 `aisbench_stdout.txt`。
+- 每档产物包含 `result.json`、`aisbench_result.png`、`aisbench_metrics.png`、`report.md`，并复制 raw JSON/CSV/analysis（`raw_common_metric.json`、`raw_performance_parameters.csv`、`raw_analysis.json`、`raw_details.jsonl`）；`aisbench_stdout.txt` 记录实际执行的命令。
+- PNG 渲染不依赖仓库内置 renderer（仓库无该脚本时自行实现，可在容器内用 matplotlib 渲染，参考 §3.2 的双目录结果路径）；渲染失败不得阻断落盘，raw 数据必须完整保留。
 - 搜索结束后把各档 `result.json` 合并为 `rows.json`，按 5 节格式写序列级 `report.md`：元信息 → 全表带★最佳 → 结论 → 数据分析 → 产物清单。
 
 ### 8.4 截图检查（必做）
@@ -395,3 +420,9 @@ python3 .agents/skills/aisbench-auto-findbestperfermence/scripts/render_result.p
 - [ ] 纯 P 的 `InputTokens` 等于配置输入长度，`input_len_status=PASS`。
 - [ ] `target_status` 与 Average 目标判断一致；稳态 CASE 的 `stage=stable`。
 - [ ] 中文标签乱码时指定中文字体或改用英文标签。
+
+### 8.5 交付展示（必做）
+
+- 最终 `report.md`（序列级）、对比文件（`rows.json` / 对比表 / 各档 `aisbench_result.png`）必须以**可点击链接**形式展示到用户界面，让用户可直接点击观看，不得只给本地磁盘路径文本。
+- 平台提供文件投递能力时，用文件投递/附件方式发送 `report.md`、对比表与关键 PNG（如 `send_file_to_user`），并在最终回复中给出对应链接；同一产物不要既内联又发文件。
+- 多轮或多配置数据对比时，先由对比脚本（如 `compare_rows.py --dirs <目录...> --out compare.md`）生成对比表，与 `report.md` 一并投递。
