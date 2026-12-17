@@ -1,15 +1,15 @@
 ---
 name: aisbench-pd-performance
-description: 使用 benchmark 仓库原生 AIS-bench 执行纯 Prefill 与纯 Decode 性能测试和自动寻优。用户要求纯P、纯D、max_out_len=1、prefix cache 100%、TTFT或TPOT目标测试时使用；寻优 CASE 默认稳态；不用于精度评测或PD混合负载。
+description: 使用 benchmark 仓库原生 AISBench 执行纯 Prefill 与纯 Decode 性能测试和自动寻优。用户要求纯P、纯D、max_out_len=1、prefix cache 100%、TTFT或TPOT目标测试时使用；寻优 CASE 默认稳态；不用于精度评测或PD混合负载。
 ---
 
-# AIS-bench 纯 P / 纯 D 性能寻优
+# AISBench 纯 P / 纯 D 性能寻优
 
 ## 1. 执行边界
 
-- 在 `benchmark` 仓库根目录、具备 AIS-bench 运行依赖的 Linux 环境执行。
+- 在 `benchmark` 仓库根目录、具备 AISBench 运行依赖的 Linux 环境执行。
 - 使用仓库原生 `ais_bench` CLI、模型配置和数据集配置。纯 P 和纯 D 均优先使用仓库内 `plugins/prefix_cache` 插件：纯 P 用唯一全长 seed + cold 模式生成精确 token 数据集，纯 D 用 warmup 模式和缓存验证。
-- AIS-bench 是压测客户端，不代替用户启动模型服务。先检查服务、模型名、tokenizer、API 路径和测试授权。
+- AISBench 是压测客户端，不代替用户启动模型服务。先检查服务、模型名、tokenizer、API 路径和测试授权。
 - 接口与本文不一致时，以当前仓库源码、`ais_bench --help` 和 `ais-bench-prefix-cache --help` 为准，不混用其他版本参数。
 - 每个试验使用独立目录并串行执行；最终按 8 的固定目录覆盖旧结果，不散落时间戳目录。
 - 先做小规模连通性测试，再开始寻优。服务配置、模型、输入长度、输出长度、请求数和统计口径在同一 CASE 内保持不变。
@@ -162,7 +162,7 @@ ais-bench-prefix-cache run --scenario "$SCENARIO"
 
 ### 3.2 原生结果读取
 
-原生 AIS-bench 结果通常位于：
+原生 AISBench 结果通常位于：
 
 ```text
 <work_dir>/<timestamp>/performances/<model_abbr>/
@@ -341,7 +341,7 @@ ais-bench-prefix-cache run --scenario "$SCENARIO"
 2. 全部试验记录及被剔除结果的原因。
 3. 纯 P 的 `A/B/C`（最终 K 的实测 QPS、最终并发 K、完成请求数）、TTFT Average、总请求数、stage（`total`/`stable`）及与目标上界的对比；同时报告 `InputTokens` 是否等于配置输入长度（无 decode 漂移）和实际缓存命中率是否为 0.00%。
 4. 纯 D 的最终并发、TPOT Average、QPS、总请求数、stage、理论/实测缓存命中率、实际输入 token 数、完整块数与尾 token 数、各 DP rank 证据及目标对比；注明实测命中率是否已扣除 warmup。
-5. 最终结果对应的 AIS-bench JSON、CSV、配置快照、日志和插件结果路径。
+5. 最终结果对应的 AISBench JSON、CSV、配置快照、日志和插件结果路径。
 6. 搜索是否触及边界、测量波动、未验证项和限制。若目标低于硬件估算下限，报告 TPOT 可行性预检结果；若 K=1 已超上界，明确写“边界外/硬件到顶”。不得将边界内最优表述为全局最优；不得将共享前缀配置表述为实测缓存命中率；不得把 token 级 99.98% 表述为 token 级 100%，也不得把块级 100% 表述为 token 级 100%。
 
 ## 8. 结果展示与落盘

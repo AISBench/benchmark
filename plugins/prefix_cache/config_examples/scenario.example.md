@@ -37,7 +37,7 @@
 - `output`：`output_key`；
 - `prefix_cache.groups`：`count`、`assignment`、`overrides`；assignment 内允许 `mode`、`exponent`、`weights`；
 - `prefix_cache.order`（即 `order` 对象）：`strategy`；
-- `aisbench`：`config`、`work_dir`、`extra_args`、`dataset`、`model`；
+- `aisbench`：`config`、`work_dir`、`extra_args`、`steady_state`、`dataset`、`model`；
 - `aisbench.dataset`：`abbr`、`input_columns`、`output_column`、`prompt_template`、`pred_role`；
 - `aisbench.model`：`abbr`、`attr`、`stream`、`max_out_len`、`retry`、`batch_size`、`generation_kwargs`；
 - `multimodal`：`mmmu_parquet_dir`、`scenarios`；
@@ -361,7 +361,7 @@ CSV 必须包含正整数 `output_tokens` 列，行数等于 `requests.count`。
 
 ### 8.3 `seed_blocks`
 
-唯一 seed 的 Block 数，默认 `1`，必须为正整数：
+唯一 seed 的 Block 数，默认 `1`，必须为非负整数：
 
 ```text
 seed token 数 = seed_blocks × tokenizer.block_size
@@ -369,11 +369,13 @@ seed token 数 = seed_blocks × tokenizer.block_size
 
 seed 位于公共前缀和自然后缀之间，所有正式请求全局唯一，防止请求在公共前缀之后继续意外共享。输入长度必须能容纳 seed。
 
+当 `seed_blocks=0` 且 `minimum_non_shared_length=0` 时进入无 seed 整 prompt 共享模式（所有请求共享同一条完整 prompt，不插入差异化 seed）；若同时配置 `target_hit_rate=1.0`，要求 `requests.input_length.mode="fixed"` 且 `value > block_size`，且不支持 `prefix_cache.groups.overrides`。由于 vLLM 对恰好整块结束的 prompt 不缓存最后一个完整块，推荐使用 `N × block_size + 1`（仅保留 1 token 的不完整尾块），使最后一个完整块可被缓存。
+
 插件在加载 Scenario 时就会检查 fixed/explicit/range/truncated_normal/CSV 输入长度的最小值是否能容纳非共享区；不足时会在生成数据前直接报配置错误。
 
 ### 8.4 `minimum_non_shared_length`
 
-每条正式请求至少预留多少个非共享 token，默认等于 `seed_blocks × block_size`，并且不能小于唯一 seed 长度。
+每条正式请求至少预留多少个非共享 token，必须为非负整数，默认等于 `seed_blocks × block_size`，并且不能小于唯一 seed 长度；允许与 `seed_blocks=0` 同时设为 `0` 用于整 prompt 共享模式。
 
 ```text
 公共前缀最大长度 = 按 Block 向下对齐(input_length - minimum_non_shared_length)
@@ -505,6 +507,7 @@ Zipf 分配：
   "config": "./plugins/prefix_cache/config_examples/prefix_cache_perf.py",
   "work_dir": "./outputs/default",
   "extra_args": {"--num-warmups": 0},
+  "steady_state": false,
   "dataset": {
     "abbr": null,
     "input_columns": ["question", "max_out_len"],
@@ -532,6 +535,7 @@ Zipf 分配：
 | `config` | 否 | `"./plugins/prefix_cache/config_examples/prefix_cache_perf.py"` | `run` 加载并渲染的 AISBench Python 配置；该默认值适用于按 README 把 Scenario 复制到仓库根目录的工作流，可用 CLI `--config` 临时覆盖。 |
 | `work_dir` | 否 | `"./outputs/default"` | AISBench 正式压测基础目录，相对 Scenario 所在目录解析；AISBench 会在其下追加执行时间戳，并把正式任务 stdout/stderr（包括本插件 Dataset/Model/Inferencer 的 AISLogger 输出）写入 `<时间戳>/logs/infer/*.out`。 |
 | `extra_args` | 否 | `{}` | 追加到 AISBench perf 子进程的 CLI 参数键值对象。当前示例 `{"--num-warmups": 0}` 会展开为 `--num-warmups 0`，关闭 AISBench 框架自身的预热请求，但不会关闭 Prefix Cache 插件的 Group × DP warmup。标量值展开为一个值，数组展开为同一参数的多个值；布尔 `true` 只输出参数名，`false` 不输出该参数。 |
+| `steady_state` | 否 | `false` | 布尔值；`true` 时选用 AISBench `StablePerfMetricCalculator`（CSV Stage=`stable`），`false` 时选用默认 `DefaultPerfMetricCalculator`（CSV Stage=`total`）。 |
 | `dataset` | 否 | 见下表 | AISBench Dataset reader、prompt 和评测展示配置。 |
 | `model` | 否 | 见下表 | AISBench API Model 的流式、重试、并发和请求参数。 |
 
@@ -557,7 +561,7 @@ Zipf 分配：
 | `batch_size` | `1` | AISBench API Model 最大并发基值，必须是正整数；cold 模式同一 lane 仍由插件严格串行。 |
 | `generation_kwargs` | `{"temperature":0,"ignore_eos":true}` | 合并到 vLLM 请求的生成参数对象，可增加 `top_p` 等当前服务支持的 JSON 参数。 |
 
-整个 `aisbench` 段及其 `dataset`、`model` 子段都可省略，省略字段会补齐当前默认值。`config`、`work_dir` 必须是非空字符串；`extra_args` 必须是以 CLI 参数名为 key 的 JSON 对象，key 必须以 `-` 开头，默认值为 `{}`。旧的扁平字符串数组格式会在 Scenario 加载阶段被拒绝，应把 `["--num-warmups", "0"]` 迁移为 `{"--num-warmups": 0}`。插件的 Group × DP warmup 与 AISBench perf 自带预热互相独立：当前设置只关闭后者，使 baseline 之后只包含正式请求；由于示例的 `prefix_cache.mode` 为 `"warmup"`，正式 baseline 之前仍会执行每个 Group × DP 的插件预热。离线命令不消费这些在线参数，`run` 才会渲染配置并启动 AISBench。Python 类型、Manifest 工件路径、DP 路由和 Prefix Cache Inferencer 属于插件内部不变量，不允许在 Scenario 中替换。
+整个 `aisbench` 段及其 `dataset`、`model` 子段都可省略，省略字段会补齐当前默认值。`config`、`work_dir` 必须是非空字符串；`steady_state` 必须是布尔值（默认 `false`）；`extra_args` 必须是以 CLI 参数名为 key 的 JSON 对象，key 必须以 `-` 开头，默认值为 `{}`。旧的扁平字符串数组格式会在 Scenario 加载阶段被拒绝，应把 `["--num-warmups", "0"]` 迁移为 `{"--num-warmups": 0}`。插件的 Group × DP warmup 与 AISBench perf 自带预热互相独立：当前设置只关闭后者，使 baseline 之后只包含正式请求；由于示例的 `prefix_cache.mode` 为 `"warmup"`，正式 baseline 之前仍会执行每个 Group × DP 的插件预热。离线命令不消费这些在线参数，`run` 才会渲染配置并启动 AISBench。Python 类型、Manifest 工件路径、DP 路由和 Prefix Cache Inferencer 属于插件内部不变量，不允许在 Scenario 中替换。
 
 ## 12. `multimodal`
 
@@ -773,7 +777,7 @@ Manifest 顶层字段：
 | `service.timeout_seconds`、`poll_interval_seconds` | HTTP 超时和正式压测期间 KV 指标轮询间隔。 |
 | `service.assume_empty_cache` | 无法 reset 时是否按显式配置继续并告警。 |
 | `service.api_key_configured` | 是否配置过 API key；仅保存布尔值，不保存密钥明文。 |
-| `aisbench.config`、`work_dir`、`extra_args` | AISBench 模板、工作目录和附加 CLI 参数。 |
+| `aisbench.config`、`work_dir`、`extra_args`、`steady_state` | AISBench 模板、工作目录、附加 CLI 参数和稳态统计开关。 |
 | `aisbench.dataset`、`model` | Dataset reader/prompt/评测角色与 API Model 流式、重试、并发、生成参数；完整子字段见第 11 节。 |
 | `validation.target_warning_pp`、`actual_warning_pp` | 理论目标偏差和理论/实际偏差的告警阈值，单位为百分点。 |
 | `output.output_key` | requests.jsonl 是否输出 `max_tokens` 或 `output_tokens`。 |
