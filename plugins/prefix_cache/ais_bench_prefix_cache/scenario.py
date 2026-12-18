@@ -358,7 +358,7 @@ def _validate_prefix_cache_settings(
     # 整块对齐的 prompt。输入长度固定即可；vLLM 对恰好整块结束的 prompt
     # 不缓存最后一个完整块（L=4096、B=128 时实测只有 31/32 命中），因此
     # 推荐使用 N*block_size + 1 的形式：最后一个完整块可被缓存，唯一未
-    # 命中的是 1 token 的不完整尾块，理论命中率 floor(L/B)*B/L ≈ 99.98%。
+    # 命中的是 1 token 的不完整尾块，理论命中率 floor((L-1)/B)*B/L ≈ 99.98%。
     full_prompt_shared = pc["seed_blocks"] == 0 and pc["minimum_non_shared_length"] == 0
     if full_prompt_shared and target == 1.0:
         if input_cfg.get("mode") != "fixed":

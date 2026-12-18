@@ -724,6 +724,35 @@ class CoreTest(unittest.TestCase):
             )
             self.assertEqual(abs(result.effective_hit_tokens - target_tokens), best_error)
 
+    def test_zero_seed_solver_respects_vllm_last_block_rule_for_4096_and_4097(self):
+        groups = ["group-0"] * 4
+        ranks = [None] * 4
+        lanes = [None] * 4
+
+        res_4096 = solve_prefix_lengths(
+            [4096] * 4, [16] * 4, groups, ranks, lanes,
+            128, 0, "warmup", 1.0,
+        )
+        self.assertEqual(res_4096.shared_prefix_tokens, (3968,) * 4)
+        self.assertAlmostEqual(res_4096.effective_hit_rate, 3968 / 4096)
+        self.assertFalse(res_4096.target_reachable)
+
+        res_4097 = solve_prefix_lengths(
+            [4097] * 4, [16] * 4, groups, ranks, lanes,
+            128, 0, "warmup", 1.0,
+        )
+        self.assertEqual(res_4097.shared_prefix_tokens, (4096,) * 4)
+        self.assertAlmostEqual(res_4097.effective_hit_rate, 4096 / 4097)
+        self.assertFalse(res_4097.target_reachable)
+
+        # Normal seeded mode (minimum_non_shared_tokens=128) at 0%, 60%, 100% remains unchanged.
+        for target in (0.0, 0.6, 1.0):
+            seeded = solve_prefix_lengths(
+                [4096] * 4, [16] * 4, groups, ranks, lanes,
+                128, 128, "warmup", target,
+            )
+            self.assertTrue(all(p <= 3968 for p in seeded.shared_prefix_tokens))
+
 
 class SourceTailPromptTest(unittest.TestCase):
     class CharTokenizer:

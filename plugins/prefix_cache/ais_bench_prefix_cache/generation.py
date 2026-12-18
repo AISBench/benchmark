@@ -1371,7 +1371,13 @@ def solve_prefix_lengths(input_lengths: Sequence[int], output_lengths: Sequence[
     )
     # 只保存每条请求的最大 Block 容量。旧实现物化 0..cap 的所有候选，长输入
     # 场景会在搜索开始前就创建上百万个 Python 整数；实际只有 beam 才需要枚举范围。
-    caps = [max(0, (length - minimum_non_shared_tokens) // block_size) for length in input_lengths]
+    # vLLM's prefix hash never caches the terminal token (the last block is
+    # excluded when a prompt ends exactly on a block boundary), so at least 1
+    # trailing token must remain unshared even when minimum_non_shared_tokens == 0.
+    # For all seeded modes (minimum_non_shared_tokens >= block_size >= 1),
+    # max(1, minimum_non_shared_tokens) equals minimum_non_shared_tokens.
+    effective_non_shared = max(1, minimum_non_shared_tokens)
+    caps = [max(0, (length - effective_non_shared) // block_size) for length in input_lengths]
     logger.info(
         "[gen] solve_prefix_lengths caps count=%d min=%d max=%d total=%d",
         len(caps), min(caps), max(caps), sum(caps),

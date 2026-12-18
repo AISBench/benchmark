@@ -8,7 +8,6 @@ Usage:
 Output: compare.md with per-mode tables; rows highlighted by model/date/kind.
 """
 import argparse
-import glob
 import json
 import os
 import sys
@@ -24,14 +23,26 @@ def load_row_file(path):
 def collect_rows(paths, dirs):
     rows = []
     for p in paths:
+        src = os.path.basename(os.path.dirname(os.path.abspath(p)))
         for r in load_row_file(p):
-            rows.append({"src": os.path.basename(os.path.dirname(p)), "row": r})
+            rows.append({"src": src, "row": r})
     for d in dirs:
-        for rp in glob.glob(os.path.join(d, "**", "rows.json"), recursive=True):
-            for r in load_row_file(rp):
-                rows.append({"src": os.path.relpath(os.path.dirname(rp), d), "row": r})
-        for rp in glob.glob(os.path.join(d, "**", "result.json"), recursive=True):
-            rows.append({"src": os.path.relpath(os.path.dirname(rp), d), "row": load_row_file(rp)[0]})
+        root_norm = os.path.normpath(d)
+        root_name = os.path.basename(root_norm) or root_norm
+        for dirpath, dirnames, filenames in os.walk(root_norm):
+            dirnames.sort()
+            rel = os.path.relpath(dirpath, root_norm)
+            src = root_name if rel == "." else rel
+            if "rows.json" in filenames:
+                for r in load_row_file(os.path.join(dirpath, "rows.json")):
+                    rows.append({"src": src, "row": r})
+                # rows.json already summarizes child result.json files under this directory.
+                dirnames[:] = []
+                continue
+            if "result.json" in filenames:
+                for r in load_row_file(os.path.join(dirpath, "result.json")):
+                    rows.append({"src": src, "row": r})
+                dirnames[:] = []
     return rows
 
 def fmt_hit(h):
