@@ -177,6 +177,40 @@ work_dir = 'outputs/temperature_comparison/'
 | `run_cfg` | `dict` | 多卡/多机运行配置（本地模型），如 `dict(num_gpus=1, num_procs=1)` |
 | `pred_postprocessor` | `dict` | 模型输出后处理器，如 `dict(type=extract_non_reasoning_content)` |
 
+#### 思考内容过滤（`extract_non_reasoning_content`）
+
+推理模型通常把思维链包裹在标签里，`extract_non_reasoning_content` 会在评测前去掉这些内容，避免推理段里的答案被当成模型输出。默认支持以下格式（大小写敏感）：
+
+| 标签 | 代表模型 |
+| --- | --- |
+| `<think>...</think>` | Qwen3、DeepSeek-R1 distill、GLM-4.5、MiniMax-M2、Step-3、Olmo3、PLaMo3 |
+| `[THINK]...[/THINK]` | Mistral Magistral |
+
+不做任何配置即可生效：
+
+```python
+pred_postprocessor=dict(type=extract_non_reasoning_content)
+```
+
+其他格式通过 `think_tag_pairs` 指定，可同时给多组：
+
+```python
+pred_postprocessor=dict(
+    type=extract_non_reasoning_content,
+    think_tag_pairs=[("<seed:think>", "</seed:think>")],
+)
+```
+
+只想处理一种格式时也可以传 `think_start_token` / `think_end_token`；只传一侧时另一侧沿用历史的 `<think>` / `</think>` 默认值。默认大小写敏感，需要忽略大小写时传 `case_sensitive=False`。
+
+行为说明：
+
+- 只有结束标签（输出从推理段中间开始）时，保留结束标签之后的内容。
+- 只有开始标签（`max_out_len` 截断在推理段内）时，默认保持历史行为，原样返回文本；需要丢弃该标签之后的推理内容时传 `strip_unclosed_reasoning=True`。
+- 处理完仍残留不认识的 think 类标签时会打一条 warning 并给出标签原文，便于补充 `think_tag_pairs`。
+
+`extract_non_reasoning_content_raw` 行为相同，只是不做 `strip()`，适合对空白敏感的数据集（如 IFBench）。如果评测项本身需要校验标签是否存在，改用 `keep_reasoning_content` 原样透传。
+
 ### datasets 字段详解
 
 每个数据集配置字典的常用字段：
