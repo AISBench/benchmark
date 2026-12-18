@@ -95,6 +95,15 @@ class PrefixCacheGenInferencer(GenInferencer):
         self._zero_prefix_cold_lanes = {
             lane for lane, all_zero in lane_all_zero.items() if all_zero
         }
+        # Worker processes rebuild the inferencer from config and consume data_list
+        # from shared memory without calling get_data_list again, so persist the
+        # per-lane decision onto each data item as well.
+        for data in data_list:
+            if data.get("cache_mode") == "cold" and data.get("dp_rank") is not None:
+                lane = (str(data["group_id"]), int(data["dp_rank"]))
+                data["lane_all_zero"] = bool(lane_all_zero.get(lane, False))
+            else:
+                data["lane_all_zero"] = False
         logger.debug("[aisbench-inferencer] get_data_list complete rows=%d", len(data_list))
         return data_list
 
@@ -121,7 +130,7 @@ class PrefixCacheGenInferencer(GenInferencer):
             )
             return result
         lane = (str(data["group_id"]), int(data["dp_rank"]))
-        if lane in getattr(self, "_zero_prefix_cold_lanes", ()):
+        if lane in getattr(self, "_zero_prefix_cold_lanes", ()) or data.get("lane_all_zero"):
             logger.debug(
                 "[aisbench-inferencer] request dispatch cache_mode=cold lane=%s lane_sequence=%s serialized=false all_zero_lane=true",
                 lane,

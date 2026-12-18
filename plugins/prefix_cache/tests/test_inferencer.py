@@ -350,5 +350,46 @@ class PrefixCacheInferencerTest(unittest.TestCase):
         self.assertEqual(lane_a_events, [("start", "g0", 0, 0, 8), ("fail", "g0", 0, 0, 8), ("start", "g0", 0, 1, 16), ("end", "g0", 0, 1, 16)])
 
 
+    def test_zero_prefix_lane_bypass_survives_spawned_worker_rebuild(self):
+        """Worker processes rebuild the inferencer without get_data_list; the
+        per-data lane flag must still bypass serialization for pure P lanes."""
+        module = _load_inferencer_module()
+        parent = module.PrefixCacheGenInferencer()
+        worker = module.PrefixCacheGenInferencer()
+        _FakeGenInferencer.events = []
+
+        source_rows = [
+            {
+                "dp_rank": 0,
+                "group_id": "group-0",
+                "lane_sequence": seq,
+                "cache_mode": "cold",
+                "shared_prefix_tokens": 0,
+            }
+            for seq in range(3)
+        ]
+        retriever = type(
+            "Retriever",
+            (),
+            {"dataset_reader": type("Reader", (), {"dataset": {"test": source_rows}})()},
+        )()
+        _FakeGenInferencer.base_data_list = [{"input_length": 4096} for _ in source_rows]
+        data_list = parent.get_data_list(retriever)
+
+        self.assertEqual(worker._zero_prefix_cold_lanes, set())
+
+        async def exercise():
+            with patch.object(worker._lane_sequencer, "wait_turn") as wait_turn:
+                tasks = [
+                    asyncio.create_task(worker.do_request(item, None, None))
+                    for item in reversed(data_list)
+                ]
+                outcomes = await asyncio.wait_for(asyncio.gather(*tasks), timeout=1.0)
+                wait_turn.assert_not_called()
+                return outcomes
+
+        self.assertEqual(asyncio.run(exercise()), [2, 1, 0])
+
+
 if __name__ == "__main__":
     unittest.main()
