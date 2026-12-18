@@ -1,10 +1,12 @@
 import unittest
 import sys
 import os
+import subprocess
 import tempfile
 from unittest.mock import patch, MagicMock
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../../../../..')))
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../../..'))
+sys.path.insert(0, PROJECT_ROOT)
 
 try:
     from ais_bench.benchmark.datasets.livecodebench.execute_utils import (
@@ -14,7 +16,6 @@ try:
         swallow_io,
         create_tempdir,
         chdir,
-        reliability_guard,
         BASE_IMPORTS,
         TimeoutException,
         WriteOnlyStringIO,
@@ -314,46 +315,63 @@ class TestContextManagers(ExecuteUtilsTestBase):
 
 class TestReliabilityGuard(ExecuteUtilsTestBase):
     """测试reliability_guard函数"""
-    
+
+    def _run_guard_script(self, script):
+        execute_utils_path = os.path.join(
+            PROJECT_ROOT,
+            'ais_bench', 'benchmark', 'datasets', 'livecodebench', 'execute_utils.py',
+        )
+        load_guard = (
+            'import importlib.util\n'
+            f'spec = importlib.util.spec_from_file_location("execute_utils_under_test", {execute_utils_path!r})\n'
+            'execute_utils = importlib.util.module_from_spec(spec)\n'
+            'spec.loader.exec_module(execute_utils)\n'
+            'reliability_guard = execute_utils.reliability_guard\n'
+        )
+        return subprocess.run(
+            [sys.executable, '-c', load_guard + script],
+            cwd=PROJECT_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    def assert_guard_script_passed(self, completed):
+        self.assertEqual(
+            completed.returncode,
+            0,
+            msg=f'stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}',
+        )
+
     def test_reliability_guard(self):
         """测试reliability_guard函数（覆盖203-271行）"""
-        # reliability_guard会禁用很多危险函数，测试它不会抛出异常
-        try:
-            reliability_guard()
-            self.assertTrue(True)
-        except Exception:
-            self.fail("reliability_guard should not raise exceptions")
-    
+        completed = self._run_guard_script('reliability_guard()\n')
+        self.assert_guard_script_passed(completed)
+
+    @unittest.skipIf(sys.platform == 'win32', 'resource module is not available on Windows')
     def test_reliability_guard_with_memory_limit(self):
         """测试reliability_guard带内存限制参数（覆盖203-212行）"""
-        try:
-            reliability_guard(maximum_memory_bytes=1024 * 1024 * 100)  # 100MB
-            self.assertTrue(True)
-        except Exception:
-            self.fail("reliability_guard with memory limit should not raise exceptions")
-    
+        completed = self._run_guard_script(
+            'reliability_guard(maximum_memory_bytes=1024 * 1024 * 100)\n'
+        )
+        self.assert_guard_script_passed(completed)
+
     def test_reliability_guard_disables_functions(self):
         """测试reliability_guard禁用的函数（覆盖214-271行）"""
-        import os
-        import shutil
-        import subprocess
-        import builtins
-        
-        # 注意：这个测试会禁用os.chdir，所以应该在其他chdir测试之后运行
-        # 或者在一个独立的进程中运行
-        try:
-            reliability_guard()
-            
-            # 验证某些函数被禁用
-            self.assertIsNone(builtins.exit)
-            self.assertIsNone(builtins.quit)
-            self.assertIsNone(os.kill)
-            self.assertIsNone(os.system)
-            self.assertIsNone(shutil.rmtree)
-            self.assertIsNone(subprocess.Popen)
-        except Exception as e:
-            # 在某些环境下可能会失败，这是正常的
-            pass
+        completed = self._run_guard_script(
+            'import builtins\n'
+            'import os\n'
+            'import shutil\n'
+            'import subprocess\n'
+            'reliability_guard()\n'
+            'assert builtins.exit is None\n'
+            'assert builtins.quit is None\n'
+            'assert os.kill is None\n'
+            'assert os.system is None\n'
+            'assert shutil.rmtree is None\n'
+            'assert subprocess.Popen is None\n'
+        )
+        self.assert_guard_script_passed(completed)
 
 
 class TestRedirectStdin(ExecuteUtilsTestBase):

@@ -95,9 +95,8 @@ class ArgumentParser():
         )
         parser.add_argument(
             '--dry-run',
-            help='Dry run mode, in which the scheduler will not '
-            'actually run the tasks, but only print the commands '
-            'to run',
+            help='Dry run mode: validate and dump the configuration '
+            'without running tasks or sending requests',
             action='store_true',
             default=False
         )
@@ -472,6 +471,8 @@ class ArgumentParser():
                             'confusion with --models')
         parser.add_argument('--request-rate', type=float, default=None,
                             help='Request rate override in the range [0, 64000]')
+        parser.add_argument('--prefill-concurrency', type=int, default=None,
+                            help='Global number of streaming requests allowed before their first token; 0 disables it')
         parser.add_argument('--retry', type=int, default=None,
                             help='Retry count override in the range [0, 1000]')
         parser.add_argument('--api-key', type=str, default=None,
