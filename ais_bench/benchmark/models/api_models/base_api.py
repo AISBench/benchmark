@@ -261,7 +261,7 @@ class BaseAPIModel(BaseModel):
         if not isinstance(details, dict):
             return
         generated_tokens = details.get("generated_tokens")
-        if isinstance(generated_tokens, int) and not isinstance(generated_tokens, bool):
+        if isinstance(generated_tokens, int) and not isinstance(generated_tokens, bool) and generated_tokens >= 0:
             output.output_tokens = generated_tokens
 
     async def parse_text_response(self, data, output):

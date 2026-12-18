@@ -334,6 +334,28 @@ class TestTritonCustomAPI(unittest.TestCase):
         self.assertEqual(output.content, "Hello")
         self.assertEqual(output.output_tokens, 5)
 
+    def test_parse_stream_response_rejects_negative_token_count(self):
+        """A negative generated_tokens (e.g. a malformed stream frame) must not
+        overwrite the valid cumulative count; it is treated as a missing field."""
+        with mock.patch.object(base_api.BaseAPIModel, '_get_service_model_path', return_value="m"):
+            model = TritonCustomAPI(path="test", model_name="m")
+
+        async def run():
+            output = Output()
+            await model.parse_stream_response(
+                {"text_output": "Hel", "details": {"generated_tokens": 5}}, output
+            )
+            assert output.output_tokens == 5
+            # A malformed frame reports -1; the existing count must be preserved.
+            await model.parse_stream_response(
+                {"text_output": "lo", "details": {"generated_tokens": -1}}, output
+            )
+            return output
+
+        output = asyncio.run(run())
+        self.assertEqual(output.content, "Hello")
+        self.assertEqual(output.output_tokens, 5)
+
     def test_parse_response_without_details_keeps_token_count(self):
         """A response without a usage block must not crash or invent a count"""
         with mock.patch.object(base_api.BaseAPIModel, '_get_service_model_path', return_value="m"):
