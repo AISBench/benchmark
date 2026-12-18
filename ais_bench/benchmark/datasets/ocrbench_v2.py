@@ -21,7 +21,6 @@ from apted.helpers import Tree
 from apted import APTED, Config
 from tqdm import tqdm
 from concurrent.futures import ProcessPoolExecutor, as_completed
-import ipdb
 from collections import deque
 import math
 from zss import simple_distance, Node
@@ -29,6 +28,10 @@ from itertools import product
 import zipfile
 import shutil
 from collections import namedtuple
+from ais_bench.benchmark.datasets.ocrbench_v2_utils import (
+    normalize_answer_value as _normalize_answer_value,
+)
+from ais_bench.benchmark.datasets.ocrbench_v2_utils import vqa_score as _vqa_score
 import distance
 
 from datasets import Dataset
@@ -368,44 +371,17 @@ def levenshtein_distance(s1, s2):
         distances = distances_
     return distances[-1]
 
+
 def vqa_evaluation_case_sensitive(predict, answers):
     score = 0
-    if isinstance(answers, list):
-        for j in range(len(answers)):
-            if isinstance(answers[j], (int, float)):
-                answers[j] = str(answers[j])
-            try:
-                answer = answers[j].strip().replace("\n"," ")
-            except:
-                ipdb.set_trace()
-            predict = predict.strip().replace("\n"," ")
-            if len(answer.split()) < 5:
-                if answer in predict:
-                    score = 1
-            else:
-                dist = levenshtein_distance(predict, answer)
-                length = max(len(predict), len(answer))
-                ANLS_value = 0.0 if length == 0 else float(dist) / float(length)
-                ANLS_value = 1 - ANLS_value
-
-                if ANLS_value >= 0.5 and ANLS_value > score:
-                    score = ANLS_value
-
-    else:
-        answers = answers.strip().replace("\n"," ")
-        predict = predict.strip().replace("\n"," ")
-        if len(answers.split()) < 5:
-            if answers in predict:
-                score = 1
-            else:
-                dist = levenshtein_distance(predict, answers)
-                length = max(len(predict), len(answers))
-                ANLS_value = 0.0 if length == 0 else float(dist) / float(length)
-                ANLS_value = 1 - ANLS_value
-
-                if ANLS_value >= 0.5 and ANLS_value > score:
-                    score = ANLS_value
-
+    predict = predict.strip().replace("\n", " ")
+    if not isinstance(answers, list):
+        answers = [answers]
+    for j in range(len(answers)):
+        answer = _normalize_answer_value(answers[j]).strip().replace("\n", " ")
+        # vqa_score skips empty answers (None/NaN/undecodable): "" in predict
+        # is always True, which would silently score 1 for a missing answer.
+        score = max(score, _vqa_score(answer, predict, split_sep=" ", max_items=5))
     return score
 
 def remove_text_tags(latex_str):
@@ -448,44 +424,20 @@ def cn_math_expression_evaluation(predict, answers):
 
 def cn_vqa_evaluation(predict, answers):
     score = 0
-    if isinstance(answers, list):
-        for j in range(len(answers)):
-            if isinstance(answers[j], (int, float)):
-                answers[j] = str(answers[j])
-            try:
-                answer = answers[j].lower().strip().replace("\n"," ").replace(" ", "")
-            except:
-                ipdb.set_trace()
-            if isinstance(predict, (int, float)):
-                predict = str(predict)
-            predict = predict.lower().strip().replace("\n"," ").replace(" ", "")
-            if len(answer.split(",")) < 4:
-                if answer in predict:
-                    score = 1
-            else:
-                dist = levenshtein_distance(predict, answer)
-                length = max(len(predict), len(answer))
-                ANLS_value = 0.0 if length == 0 else float(dist) / float(length)
-                ANLS_value = 1 - ANLS_value
-
-                if ANLS_value >= 0.5 and ANLS_value > score:
-                    score = ANLS_value
-
-    else:
-        answers = answers.lower().strip().replace("\n"," ").replace(" ", "")
-        predict = predict.lower().strip().replace("\n"," ").replace(" ", "")
-        if len(answer.split(",")) < 4:
-            if answers in predict:
-                score = 1
-            else:
-                dist = levenshtein_distance(predict, answers)
-                length = max(len(predict), len(answers))
-                ANLS_value = 0.0 if length == 0 else float(dist) / float(length)
-                ANLS_value = 1 - ANLS_value
-
-                if ANLS_value >= 0.5 and ANLS_value > score:
-                    score = ANLS_value
-
+    # A scalar answer string is equivalent to a single-element candidate list;
+    # reuse the list branch so both paths apply the same scoring (including the
+    # >=4-item ANLS branch that the previous scalar-only path skipped, leaving
+    # exact 4-item matches at score 0).
+    if not isinstance(answers, list):
+        answers = [answers]
+    if isinstance(predict, (int, float)):
+        predict = str(predict)
+    predict = predict.lower().strip().replace("\n", " ").replace(" ", "")
+    for j in range(len(answers)):
+        answer = _normalize_answer_value(answers[j]).lower().strip().replace("\n", " ").replace(" ", "")
+        # vqa_score skips empty answers (None/NaN/undecodable): "" in predict
+        # is always True, which would silently score 1 for a missing answer.
+        score = max(score, _vqa_score(answer, predict, split_sep=",", max_items=4))
     return score
 
 def extract_first_number(string):
@@ -698,44 +650,16 @@ def convert_str_to_multi_dict(predict_str: str):
 
 def vqa_evaluation(predict, answers):
     score = 0
-    if isinstance(answers, list):
-        for j in range(len(answers)):
-            if isinstance(answers[j], (int, float)):
-                answers[j] = str(answers[j])
-            try:
-                answer = answers[j].lower().strip().replace("\n"," ")
-            except:
-                ipdb.set_trace()
-            if isinstance(predict, (int, float)):
-                predict = str(predict)
-            predict = predict.lower().strip().replace("\n"," ")
-            if len(answer.split()) < 5:
-                if answer in predict:
-                    score = 1
-            else:
-                dist = levenshtein_distance(predict, answer)
-                length = max(len(predict), len(answer))
-                ANLS_value = 0.0 if length == 0 else float(dist) / float(length)
-                ANLS_value = 1 - ANLS_value
-
-                if ANLS_value >= 0.5 and ANLS_value > score:
-                    score = ANLS_value
-
-    else:
-        answers = answers.lower().strip().replace("\n"," ")
-        predict = predict.lower().strip().replace("\n"," ")
-        if len(answers.split()) < 5:
-            if answers in predict:
-                score = 1
-            else:
-                dist = levenshtein_distance(predict, answers)
-                length = max(len(predict), len(answers))
-                ANLS_value = 0.0 if length == 0 else float(dist) / float(length)
-                ANLS_value = 1 - ANLS_value
-
-                if ANLS_value >= 0.5 and ANLS_value > score:
-                    score = ANLS_value
-
+    if isinstance(predict, (int, float)):
+        predict = str(predict)
+    predict = predict.lower().strip().replace("\n", " ")
+    if not isinstance(answers, list):
+        answers = [answers]
+    for j in range(len(answers)):
+        answer = _normalize_answer_value(answers[j]).lower().strip().replace("\n", " ")
+        # vqa_score skips empty answers (None/NaN/undecodable): "" in predict
+        # is always True, which would silently score 1 for a missing answer.
+        score = max(score, _vqa_score(answer, predict, split_sep=" ", max_items=5))
     return score
 
 def dict_to_html(data):
@@ -1735,7 +1659,8 @@ def spotting_evaluation(prediction_list, img_metas):
     res_submit_list = []
     for item in prediction_list:
         if len(item) != 5:
-            ipdb.set_trace()
+            logger.warning(f"Skip malformed spotting item (expect 5 fields, got {len(item)}): {item!r}")
+            continue
         x1, y1, x2, y2, rec = item
         if x1 >= x2 or y1 >= y2:
             continue
