@@ -113,6 +113,7 @@ class PrefixCacheInferencerTest(unittest.TestCase):
                                 "dp_rank": 0,
                                 "lane_sequence": sequence,
                                 "input_length": input_length,
+                                "shared_prefix_tokens": 128,
                             },
                             None,
                             None,
@@ -135,6 +136,134 @@ class PrefixCacheInferencerTest(unittest.TestCase):
             ],
         )
 
+    def test_no_shared_prefix_bypasses_lane_serialization(self):
+        module = _load_inferencer_module()
+        inferencer = module.PrefixCacheGenInferencer()
+        _FakeGenInferencer.events = []
+
+        source_rows = [
+            {
+                "dp_rank": 0,
+                "group_id": "group-0",
+                "lane_sequence": seq,
+                "cache_mode": "cold",
+                "shared_prefix_tokens": 0,
+            }
+            for seq in range(3)
+        ]
+        retriever = type(
+            "Retriever",
+            (),
+            {"dataset_reader": type("Reader", (), {"dataset": {"test": source_rows}})()},
+        )()
+        _FakeGenInferencer.base_data_list = [
+            {"input_length": 4096} for _ in source_rows
+        ]
+        data_list = inferencer.get_data_list(retriever)
+
+        async def exercise():
+            with patch.object(inferencer._lane_sequencer, "wait_turn") as wait_turn:
+                tasks = [
+                    asyncio.create_task(inferencer.do_request(item, None, None))
+                    for item in reversed(data_list)
+                ]
+                outcomes = await asyncio.wait_for(asyncio.gather(*tasks), timeout=1.0)
+                wait_turn.assert_not_called()
+                return outcomes
+
+        self.assertEqual(asyncio.run(exercise()), [2, 1, 0])
+
+    def test_mixed_zero_and_nonzero_cold_lane_serializes_without_deadlock(self):
+        module = _load_inferencer_module()
+        inferencer = module.PrefixCacheGenInferencer()
+        _FakeGenInferencer.events = []
+
+        source_rows = [
+            {
+                "dp_rank": 0,
+                "group_id": "group-0",
+                "lane_sequence": seq,
+                "cache_mode": "cold",
+                "shared_prefix_tokens": shared,
+            }
+            for seq, shared in enumerate((0, 16, 16, 16))
+        ]
+        retriever = type(
+            "Retriever",
+            (),
+            {"dataset_reader": type("Reader", (), {"dataset": {"test": source_rows}})()},
+        )()
+        _FakeGenInferencer.base_data_list = [
+            {"input_length": 32} for _ in source_rows
+        ]
+        data_list = inferencer.get_data_list(retriever)
+
+        async def exercise():
+            tasks = [
+                asyncio.create_task(inferencer.do_request(item, None, None))
+                for item in reversed(data_list)
+            ]
+            return await asyncio.wait_for(asyncio.gather(*tasks), timeout=1.0)
+
+        outcomes = asyncio.run(exercise())
+        self.assertEqual(outcomes, [3, 2, 1, 0])
+        self.assertEqual(
+            _FakeGenInferencer.events,
+            [
+                ("start", "group-0", 0, 0, 32),
+                ("end", "group-0", 0, 0, 32),
+                ("start", "group-0", 0, 1, 32),
+                ("end", "group-0", 0, 1, 32),
+                ("start", "group-0", 0, 2, 32),
+                ("end", "group-0", 0, 2, 32),
+                ("start", "group-0", 0, 3, 32),
+                ("end", "group-0", 0, 3, 32),
+            ],
+        )
+
+    def test_all_zero_lane_parallel_while_mixed_lane_serializes(self):
+        module = _load_inferencer_module()
+        inferencer = module.PrefixCacheGenInferencer()
+        _FakeGenInferencer.events = []
+
+        source_rows = [
+            {"dp_rank": 0, "group_id": "group-zero", "lane_sequence": 0, "cache_mode": "cold", "shared_prefix_tokens": 0},
+            {"dp_rank": 0, "group_id": "group-zero", "lane_sequence": 1, "cache_mode": "cold", "shared_prefix_tokens": 0},
+            {"dp_rank": 0, "group_id": "group-mixed", "lane_sequence": 0, "cache_mode": "cold", "shared_prefix_tokens": 0},
+            {"dp_rank": 0, "group_id": "group-mixed", "lane_sequence": 1, "cache_mode": "cold", "shared_prefix_tokens": 16},
+        ]
+        retriever = type(
+            "Retriever",
+            (),
+            {"dataset_reader": type("Reader", (), {"dataset": {"test": source_rows}})()},
+        )()
+        _FakeGenInferencer.base_data_list = [{"input_length": 32} for _ in source_rows]
+        data_list = inferencer.get_data_list(retriever)
+
+        self.assertIn(("group-zero", 0), inferencer._zero_prefix_cold_lanes)
+        self.assertNotIn(("group-mixed", 0), inferencer._zero_prefix_cold_lanes)
+
+        async def exercise():
+            tasks = [
+                asyncio.create_task(inferencer.do_request(data_list[1], None, None)),
+                asyncio.create_task(inferencer.do_request(data_list[0], None, None)),
+                asyncio.create_task(inferencer.do_request(data_list[3], None, None)),
+                asyncio.create_task(inferencer.do_request(data_list[2], None, None)),
+            ]
+            return await asyncio.wait_for(asyncio.gather(*tasks), timeout=1.0)
+
+        self.assertEqual(asyncio.run(exercise()), [1, 0, 1, 0])
+        mixed_events = [e for e in _FakeGenInferencer.events if e[1] == "group-mixed"]
+        self.assertEqual(
+            mixed_events,
+            [
+                ("start", "group-mixed", 0, 0, 32),
+                ("end", "group-mixed", 0, 0, 32),
+                ("start", "group-mixed", 0, 1, 32),
+                ("end", "group-mixed", 0, 1, 32),
+            ],
+        )
+
     def test_init_and_get_data_list_attach_route_metadata_and_reject_mismatch(self):
         module = _load_inferencer_module()
         inferencer = module.PrefixCacheGenInferencer("pos", max_out_len=16)
@@ -143,7 +272,7 @@ class PrefixCacheInferencerTest(unittest.TestCase):
         self.assertEqual(inferencer.init_kwargs, {"max_out_len": 16})
 
         source_rows = [
-            {"dp_rank": 0, "group_id": "g0", "lane_sequence": 0, "cache_mode": "cold"},
+            {"dp_rank": 0, "group_id": "g0", "lane_sequence": 0, "cache_mode": "cold", "shared_prefix_tokens": 0},
             {"dp_rank": 1, "group_id": "g1", "lane_sequence": 2, "cache_mode": "warmup"},
         ]
         retriever = type(
@@ -155,8 +284,10 @@ class PrefixCacheInferencerTest(unittest.TestCase):
         attached = inferencer.get_data_list(retriever)
         self.assertEqual(attached[0]["group_id"], "g0")
         self.assertEqual(attached[0]["cache_mode"], "cold")
+        self.assertEqual(attached[0]["shared_prefix_tokens"], 0)
         self.assertEqual(attached[1]["dp_rank"], 1)
         self.assertEqual(attached[1]["lane_sequence"], 2)
+        self.assertNotIn("shared_prefix_tokens", attached[1])
 
         _FakeGenInferencer.base_data_list = [{"max_out_len": 8}]
         with self.assertRaises(ValueError):
@@ -217,6 +348,47 @@ class PrefixCacheInferencerTest(unittest.TestCase):
         )
         lane_a_events = [e for e in _FakeGenInferencer.events if e[2] == 0]
         self.assertEqual(lane_a_events, [("start", "g0", 0, 0, 8), ("fail", "g0", 0, 0, 8), ("start", "g0", 0, 1, 16), ("end", "g0", 0, 1, 16)])
+
+
+    def test_zero_prefix_lane_bypass_survives_spawned_worker_rebuild(self):
+        """Worker processes rebuild the inferencer without get_data_list; the
+        per-data lane flag must still bypass serialization for pure P lanes."""
+        module = _load_inferencer_module()
+        parent = module.PrefixCacheGenInferencer()
+        worker = module.PrefixCacheGenInferencer()
+        _FakeGenInferencer.events = []
+
+        source_rows = [
+            {
+                "dp_rank": 0,
+                "group_id": "group-0",
+                "lane_sequence": seq,
+                "cache_mode": "cold",
+                "shared_prefix_tokens": 0,
+            }
+            for seq in range(3)
+        ]
+        retriever = type(
+            "Retriever",
+            (),
+            {"dataset_reader": type("Reader", (), {"dataset": {"test": source_rows}})()},
+        )()
+        _FakeGenInferencer.base_data_list = [{"input_length": 4096} for _ in source_rows]
+        data_list = parent.get_data_list(retriever)
+
+        self.assertEqual(worker._zero_prefix_cold_lanes, set())
+
+        async def exercise():
+            with patch.object(worker._lane_sequencer, "wait_turn") as wait_turn:
+                tasks = [
+                    asyncio.create_task(worker.do_request(item, None, None))
+                    for item in reversed(data_list)
+                ]
+                outcomes = await asyncio.wait_for(asyncio.gather(*tasks), timeout=1.0)
+                wait_turn.assert_not_called()
+                return outcomes
+
+        self.assertEqual(asyncio.run(exercise()), [2, 1, 0])
 
 
 if __name__ == "__main__":

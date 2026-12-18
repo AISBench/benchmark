@@ -449,8 +449,18 @@ def _build_warmup_plan(
     safe_ids: list[int],
     seed_length: int,
     seed: int,
+    input_lengths: list[int],
+    groups: list[str],
+    group_pools: dict[str, list[Any]],
 ) -> list[dict[str, Any]]:
-    """Build one non-statistical warmup request for every group and DP rank."""
+    """Build one non-statistical warmup request for every group and DP rank.
+
+    Warmup uses the same total token length as the longest formal request of the
+    group (shared prefix + seed + natural suffix), not just the shared prefix.
+    This matters for vLLM's last-block rule: a prompt that ends exactly on a
+    block boundary does not cache its last complete block.  Keeping the natural
+    suffix in warmup makes the last shared block non-terminal, so it is cached.
+    """
     if scenario.cache_mode != "warmup":
         return []
 
@@ -464,13 +474,21 @@ def _build_warmup_plan(
         safe_ids, warm_ids, seed_length, seed + 6, tokenizer,
     )
     logger.info("[prepare] warmup seed_count=%d seed_preview=%s (first 8 tokens of first 5 requests)", len(warm_seeds), {key: warm_seeds[key][:8] for key in warm_ids[:5]})
+    group_targets = {
+        group: max(
+            (length for index, length in enumerate(input_lengths) if groups[index] == group),
+            default=max_by_group[group] + seed_length,
+        )
+        for group in canonical
+    }
     warmup_plan: list[dict[str, Any]] = []
     for group in sorted(canonical):
         for rank in range(scenario.dp_size):
             request_id = f"warmup:{group}:{rank}"
+            target_tokens = max(group_targets[group], max_by_group[group] + seed_length)
             prompt, tokens, _, _ = _build_prompt_with_seed_retry(
                 tokenizer, canonical[group], max_by_group[group], warm_seeds,
-                request_id, [], max_by_group[group] + seed_length,
+                request_id, group_pools[group], target_tokens,
                 safe_ids, seed_length, seed + 6,
             )
             warmup_plan.append({
@@ -585,6 +603,7 @@ def _build_prepared_manifest(
     configured_api_key = bool(manifest_effective["service"].pop("api_key", ""))
     manifest_effective["service"]["api_key_configured"] = configured_api_key
     logger.info("[prepare] configured_api_key=%s", configured_api_key)
+    row_seed_tokens = theory.rows[0].seed_tokens if theory.rows else 0
     return {
         "schema_version": "1.0",
         "plugin_version": __version__,
@@ -646,10 +665,10 @@ def _build_prepared_manifest(
             "plan": warmup_plan,
         },
         "divergence": {
-            "strategy": "globally_unique_seed_block",
-            "unique_request_blocks": len({row.seed_sha256 for row in theory.rows}),
+            "strategy": "globally_unique_seed_block" if row_seed_tokens else "none_full_prompt_shared",
+            "unique_request_blocks": len({row.seed_sha256 for row in theory.rows}) if row_seed_tokens else 1,
             "request_count": len(input_lengths),
-            "collision_status": "pass",
+            "collision_status": "pass" if row_seed_tokens else "disabled",
         },
         "artifacts": {
             "full": {
@@ -810,8 +829,8 @@ def prepare_scenario(
         row.to_dict() | {
             "theoretical_hit_rate": row.theoretical_hit_tokens / row.actual_input_tokens if row.actual_input_tokens else 0.0,
             "divergence_block_sha256": row.seed_sha256,
-            "divergence_unique": True,
-            "collision_status": "pass",
+            "divergence_unique": seed_length > 0,
+            "collision_status": "pass" if seed_length else "disabled",
         }
         for row in theory.rows
     ]
@@ -830,6 +849,7 @@ def prepare_scenario(
     warmup_plan = _build_warmup_plan(
         scenario, tokenizer, canonical, max_by_group,
         safe_ids, seed_length, seed,
+        input_lengths, groups, group_pools,
     )
     # 阶段10：生成告警（目标不可达 / 命中率偏差）并写 analysis.json。
     signed_difference_pp, absolute_difference_pp, warnings, validation_status = _prepare_validation(

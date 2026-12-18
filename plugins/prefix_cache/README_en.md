@@ -82,6 +82,7 @@ Creates an editable Scenario. Check at least:
 - `service.inference_url`, `metrics_url`, `reset_url`, and `model`: used by online `run`;
 - `aisbench.config`: the AISBench Python configuration used for the load test;
 - `aisbench.dataset` and `aisbench.model`: all user-visible AISBench Dataset/Model settings, including the reader contract, prompt, `pred_role`, `attr`, streaming, retry, batch size, and generation kwargs. Users do not need to edit the plugin `config.py`.
+- `aisbench.steady_state`: when `true`, selects the AISBench `stable_stage` calculator (CSV Stage=`stable`); when `false`, uses the default calculator (Stage=`total`); defaults to `false`. For steady-state runs, the recommended formal request count is `concurrency × 10`, and the result must contain a `stable` stage or the trial is invalid.
 
 `inspect`, `prepare`, and `validate` do not contact the service. `run` uses the `service` section for probing, reset, per-DP warmup, the formal load test, and metric collection. One HTTP endpoint may front a single-DP or multi-DP service; orchestration of multiple independent vLLM instances is not supported.
 
@@ -173,6 +174,7 @@ The Scenario uses a strict allowlist: unknown fields are rejected, and omitted f
 | `aisbench.config` | Path to the AISBench Python configuration template. |
 | `aisbench.work_dir` | Base directory for AISBench results. |
 | `aisbench.extra_args` | Key/value object for extra CLI options; values may be scalar, lists, or boolean switches; offline commands ignore this section, while `run` expands the options and starts AISBench perf. |
+| `aisbench.steady_state` | Whether to use the `stable_stage` performance calculator; `true` outputs CSV Stage=`stable`, `false` outputs Stage=`total`; defaults to `false`. |
 | `aisbench.dataset` | Dataset reader and Prompt mapping configuration; to keep theoretical and actual prompts token-identical, retain the example values for `input_columns`, `output_column`, and `prompt_template`; `abbr` and `pred_role` may be changed. |
 | `aisbench.dataset.abbr` | Dataset display name; `null` generates one. |
 | `aisbench.dataset.input_columns` | Input columns used by the Dataset reader. |

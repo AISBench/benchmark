@@ -109,6 +109,41 @@ def build_dataset_config(scenario_path: str | Path) -> dict:
     return result
 
 
+def build_summarizer_config(scenario_path: str | Path) -> dict:
+    """按 CASE 的 steady_state 选择 AISBench 性能统计器。
+
+    steady_state=false 使用 DefaultPerfMetricCalculator（stage=total）；
+    steady_state=true 使用 StablePerfMetricCalculator（stage=stable）。
+    """
+    scenario = load_scenario(scenario_path)
+    steady_state = bool(scenario.section("aisbench").get("steady_state", False))
+    from ais_bench.benchmark.summarizers import DefaultPerfSummarizer
+    from ais_bench.benchmark.calculators import (
+        DefaultPerfMetricCalculator,
+        StablePerfMetricCalculator,
+    )
+
+    calculator = (
+        dict(
+            type=StablePerfMetricCalculator,
+            stats_list=["Average", "Min", "Max", "Median", "P75", "P90", "P99"],
+        )
+        if steady_state
+        else dict(type=DefaultPerfMetricCalculator)
+    )
+    result = dict(
+        attr="performance",
+        type=DefaultPerfSummarizer,
+        calculator=calculator,
+    )
+    logger.info(
+        "[aisbench-config] build_summarizer_config complete steady_state=%s calculator=%s",
+        steady_state,
+        calculator["type"],
+    )
+    return result
+
+
 def build_model_config(scenario_path: str | Path) -> dict:
     """构造 AISBench 的模型（推理服务）配置字典。
 

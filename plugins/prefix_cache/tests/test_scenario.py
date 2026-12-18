@@ -8,6 +8,7 @@ from ais_bench_prefix_cache.scenario import (
     Scenario,
     _minimum_input_tokens,
     _mode,
+    _non_negative,
     _positive,
     _require_dict,
     _strict_keys,
@@ -38,6 +39,13 @@ class ValidationHelpersTest(unittest.TestCase):
             with self.assertRaisesRegex(ScenarioValidationError, "positive integer"):
                 _positive(value, "x")
         self.assertEqual(_positive(3, "x"), 3)
+
+    def test_non_negative_accepts_zero(self):
+        self.assertEqual(_non_negative(0, "x"), 0)
+        self.assertEqual(_non_negative(3, "x"), 3)
+        for value in (True, -1, "0", 1.0):
+            with self.assertRaisesRegex(ScenarioValidationError, "non-negative integer"):
+                _non_negative(value, "x")
 
     def test_mode_rejects_unknown_mode(self):
         with self.assertRaisesRegex(ScenarioValidationError, "mode must be one of"):
@@ -290,8 +298,43 @@ class LoadScenarioErrorTest(unittest.TestCase):
         self._expect({"prefix_cache": {"target_hit_rate": 1.5}}, "target_hit_rate")
         self._expect({"prefix_cache": {"target_hit_rate": True}}, "target_hit_rate")
 
-    def test_seed_blocks_rejected(self):
-        self._expect({"prefix_cache": {"seed_blocks": 0}}, "seed_blocks")
+    def test_steady_state_must_be_boolean(self):
+        self._expect({"aisbench": {"steady_state": "yes"}}, "steady_state")
+
+    def test_steady_state_true_allowed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            scenario = load_scenario(
+                self._write(folder, {"aisbench": {"steady_state": True}})
+            )
+            self.assertTrue(scenario.section("aisbench")["steady_state"])
+
+    def test_seed_blocks_zero_allowed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            scenario = load_scenario(self._write(folder, {"prefix_cache": {"seed_blocks": 0}}))
+            self.assertEqual(scenario.section("prefix_cache")["seed_blocks"], 0)
+            self.assertEqual(scenario.section("prefix_cache")["minimum_non_shared_length"], 0)
+
+    def test_full_prompt_input_must_exceed_block(self):
+        self._expect(
+            {
+                "prefix_cache": {"seed_blocks": 0, "target_hit_rate": 1.0},
+                "requests": {"input_length": {"mode": "fixed", "value": 16}},
+            },
+            "greater than one block",
+        )
+
+    def test_full_prompt_unaligned_tail_allowed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            scenario = load_scenario(
+                self._write(
+                    folder,
+                    {
+                        "prefix_cache": {"seed_blocks": 0, "target_hit_rate": 1.0},
+                        "requests": {"input_length": {"mode": "fixed", "value": 1032}},
+                    },
+                )
+            )
+            self.assertEqual(scenario.section("prefix_cache")["minimum_non_shared_length"], 0)
 
     def test_minimum_non_shared_below_seed_rejected(self):
         self._expect({"prefix_cache": {"minimum_non_shared_length": 8}}, "non_shared_length")

@@ -27,7 +27,7 @@ _ALLOWED = {
     "prefix_cache.order": {"strategy"},
     "service": {"inference_url", "metrics_url", "reset_url", "model", "dp_size", "assume_empty_cache", "engine_label_map", "timeout_seconds", "api_key", "poll_interval_seconds"},
     "validation": {"target_warning_pp", "actual_warning_pp"},
-    "aisbench": {"config", "work_dir", "extra_args", "dataset", "model"},
+    "aisbench": {"config", "work_dir", "extra_args", "dataset", "model", "steady_state"},
     "aisbench.dataset": {"abbr", "input_columns", "output_column", "prompt_template", "pred_role"},
     "aisbench.model": {"abbr", "attr", "stream", "max_out_len", "retry", "batch_size", "generation_kwargs"},
     "multimodal": {"mmmu_parquet_dir", "scenarios"},
@@ -71,6 +71,17 @@ def _positive(value: Any, path: str) -> int:
     """校验 value 是正整数（排除 bool），返回原值。"""
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ScenarioValidationError(f"{path} must be a positive integer")
+    return value
+
+
+def _non_negative(value: Any, path: str) -> int:
+    """校验 value 是非负整数（排除 bool），返回原值。
+
+    prefix_cache.seed_blocks / minimum_non_shared_length 允许为 0，
+    用于构造无 seed、无自然后缀的整 prompt 共享场景。
+    """
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ScenarioValidationError(f"{path} must be a non-negative integer")
     return value
 
 
@@ -285,9 +296,9 @@ def _validate_prefix_cache_settings(
     target = pc.get("target_hit_rate")
     if isinstance(target, bool) or not isinstance(target, (int, float)) or not 0 <= target <= 1:
         raise ScenarioValidationError("prefix_cache.target_hit_rate must be in [0, 1]")
-    pc["seed_blocks"] = _positive(pc.get("seed_blocks", 1), "prefix_cache.seed_blocks")
+    pc["seed_blocks"] = _non_negative(pc.get("seed_blocks", 1), "prefix_cache.seed_blocks")
     seed_tokens = tokenizer["block_size"] * pc["seed_blocks"]
-    pc["minimum_non_shared_length"] = _positive(
+    pc["minimum_non_shared_length"] = _non_negative(
         pc.get("minimum_non_shared_length", seed_tokens),
         "prefix_cache.minimum_non_shared_length",
     )
@@ -342,6 +353,25 @@ def _validate_prefix_cache_settings(
                 override["corpus_selection"],
                 _MODES["selection"],
                 f"prefix_cache.groups.overrides.{group_id}.corpus_selection",
+            )
+    # 100% 整 prompt 缓存模式：无 seed、无自然后缀，所有请求共享同一个
+    # 整块对齐的 prompt。输入长度固定即可；vLLM 对恰好整块结束的 prompt
+    # 不缓存最后一个完整块（L=4096、B=128 时实测只有 31/32 命中），因此
+    # 推荐使用 N*block_size + 1 的形式：最后一个完整块可被缓存，唯一未
+    # 命中的是 1 token 的不完整尾块，理论命中率 floor((L-1)/B)*B/L ≈ 99.98%。
+    full_prompt_shared = pc["seed_blocks"] == 0 and pc["minimum_non_shared_length"] == 0
+    if full_prompt_shared and target == 1.0:
+        if input_cfg.get("mode") != "fixed":
+            raise ScenarioValidationError(
+                "100% full-prompt mode requires requests.input_length.mode='fixed'"
+            )
+        if int(input_cfg["value"]) <= tokenizer["block_size"]:
+            raise ScenarioValidationError(
+                "100% full-prompt mode requires input_length greater than one block"
+            )
+        if overrides:
+            raise ScenarioValidationError(
+                "100% full-prompt mode does not support prefix_cache.groups.overrides"
             )
     order = pc.setdefault("order", {"strategy": "interleave"})
     if order.get("strategy") not in _MODES["order"]:
@@ -479,6 +509,9 @@ def _validate(raw: dict[str, Any], source: Path, *, mode: str = "text") -> dict[
     validation.setdefault("target_warning_pp", 1.0)
     validation.setdefault("actual_warning_pp", 5.0)
     aisbench = _require_dict(data["aisbench"], "aisbench")
+    steady_state = aisbench.get("steady_state", False)
+    if not isinstance(steady_state, bool):
+        raise ScenarioValidationError("aisbench.steady_state must be a boolean")
     aisbench.setdefault("config", "./plugins/prefix_cache/config_examples/prefix_cache_perf.py")
     aisbench.setdefault("work_dir", "./outputs/default")
     aisbench.setdefault("extra_args", {})

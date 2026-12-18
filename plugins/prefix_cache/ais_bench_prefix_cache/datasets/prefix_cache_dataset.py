@@ -64,6 +64,9 @@ class PrefixCacheDataset(BaseDataset):
                 "group_id": audit["group_id"],
                 "lane_sequence": audit.get("lane_sequence"),
                 "cache_mode": mode,
+                # 纯 P（shared_prefix_tokens=0）没有 lane 顺序依赖；保留 None
+                # 以便缺少该字段的旧产物不会误判为全零前缀并跳过串行。
+                "shared_prefix_tokens": audit.get("shared_prefix_tokens"),
             }
             rows.append(row)
             logger.debug(

@@ -90,6 +90,7 @@ cp ./plugins/prefix_cache/config_examples/scenario.example.json ./scenario.json
 - `service.inference_url`、`metrics_url`、`reset_url` 和 `model`：在线 `run` 使用；
 - `aisbench.config`：正式压测使用的 AISBench Python 配置。
 - `aisbench.dataset`、`aisbench.model`：AISBench Dataset/Model 的全部用户可见配置；包括 abbr、reader 契约、prompt、pred_role、attr、stream、retry、batch_size 和 generation_kwargs。用户无需编辑插件 `config.py`。
+- `aisbench.steady_state`：`true` 时生成 AISBench `stable_stage` 统计器（CSV Stage=`stable`），`false` 时使用默认统计器（Stage=`total`）；默认 `false`。稳态建议正式请求数为并发×10，且结果中必须有 `stable` 阶段，否则该试验无效。
 
 `inspect`、`prepare` 和 `validate` 不访问服务；`run` 会使用 `service` 段完成探活、reset、逐 DP warmup、正式压测和指标采集。当前只支持一个 HTTP 入口后面的单 DP 或多 DP，不支持多个彼此独立的 vLLM 实例。
 
@@ -183,6 +184,7 @@ Scenario 采用严格白名单，未列出的字段会被拒绝；省略的字�
 | `aisbench.config` | AISBench Python 配置模板路径。 |
 | `aisbench.work_dir` | AISBench 结果基础目录。 |
 | `aisbench.extra_args` | 附加 CLI 参数键值对象；参数名映射到单值、多值列表或布尔开关；离线命令不消费，`run` 会展开参数并启动 AISBench perf。 |
+| `aisbench.steady_state` | 是否使用 `stable_stage` 性能统计器；`true` 时 CSV Stage=`stable`，`false` 时 Stage=`total`；默认 `false`。 |
 | `aisbench.dataset` | Dataset reader 和 Prompt 映射配置；为保证理论 token 与实际 prompt 一致，`input_columns`、`output_column`、`prompt_template` 三个数据契约字段必须保持示例值，`abbr` / `pred_role` 可改。 |
 | `aisbench.dataset.abbr` | Dataset 展示简称；`null` 时自动生成。 |
 | `aisbench.dataset.input_columns` | Dataset reader 的输入列。 |

@@ -1371,7 +1371,13 @@ def solve_prefix_lengths(input_lengths: Sequence[int], output_lengths: Sequence[
     )
     # 只保存每条请求的最大 Block 容量。旧实现物化 0..cap 的所有候选，长输入
     # 场景会在搜索开始前就创建上百万个 Python 整数；实际只有 beam 才需要枚举范围。
-    caps = [max(0, (length - minimum_non_shared_tokens) // block_size) for length in input_lengths]
+    # vLLM's prefix hash never caches the terminal token (the last block is
+    # excluded when a prompt ends exactly on a block boundary), so at least 1
+    # trailing token must remain unshared even when minimum_non_shared_tokens == 0.
+    # For all seeded modes (minimum_non_shared_tokens >= block_size >= 1),
+    # max(1, minimum_non_shared_tokens) equals minimum_non_shared_tokens.
+    effective_non_shared = max(1, minimum_non_shared_tokens)
+    caps = [max(0, (length - effective_non_shared) // block_size) for length in input_lengths]
     logger.info(
         "[gen] solve_prefix_lengths caps count=%d min=%d max=%d total=%d",
         len(caps), min(caps), max(caps), sum(caps),
@@ -1501,6 +1507,9 @@ def build_unique_seed(tokenizer: TokenizerLike | None, safe_ids: Sequence[int], 
     round-trip，则换 nonce 重试。
     """
     logger.info("[gen] build_unique_seed request_id=%s seed_length=%d random_seed=%d safe_ids=%d exclude=%d", request_id, seed_length, random_seed, len(safe_ids), len(exclude) if exclude else 0)
+    # seed_length=0 表示显式关闭 seed（100% 整 prompt 共享模式）。
+    if seed_length == 0:
+        return ()
     if seed_length < 1 or len(safe_ids) < 2:
         raise ArtifactValidationError("seed generation requires positive length and at least two safe tokens")
     used = exclude if exclude is not None else set()

@@ -29,7 +29,7 @@ This document explains every field in [scenario.example.json](scenario.example.j
 | `aisbench` | No | AISBench config, work directory, and extra CLI arguments used by `run`. |
 | `multimodal` | In `--mode mm` | MMMU Parquet directory and selected multimodal scenarios. |
 
-Nested objects also use strict allowlists. In particular, `corpus.selection` accepts `mode`, `values`, `indices`, and `question_sha256`; input/output length objects accept the modes and fields described below; `aisbench.dataset` accepts `abbr`, `input_columns`, `output_column`, `prompt_template`, and `pred_role`; and `aisbench.model` accepts `abbr`, `attr`, `stream`, `max_out_len`, `retry`, `batch_size`, and `generation_kwargs`.
+Nested objects also use strict allowlists. In particular, `corpus.selection` accepts `mode`, `values`, `indices`, and `question_sha256`; input/output length objects accept the modes and fields described below; `aisbench` accepts `config`, `work_dir`, `extra_args`, `steady_state`, `dataset`, and `model`; `aisbench.dataset` accepts `abbr`, `input_columns`, `output_column`, `prompt_template`, and `pred_role`; and `aisbench.model` accepts `abbr`, `attr`, `stream`, `max_out_len`, `retry`, `batch_size`, and `generation_kwargs`.
 
 ## 3. `schema_version`
 
@@ -300,17 +300,17 @@ Strictly monotonic cumulative rates are not guaranteed: a later lane's first col
 
 ### 8.3 `seed_blocks`
 
-Positive integer number of Blocks in the unique seed (default `1`):
+Non-negative integer number of Blocks in the unique seed (default `1`):
 
 ```text
 seed tokens = seed_blocks × tokenizer.block_size
 ```
 
-The seed lies between public prefix and natural suffix and is globally unique. Scenario loading verifies every input-length mode can contain the non-shared region.
+The seed lies between public prefix and natural suffix and is globally unique. Setting `seed_blocks=0` together with `minimum_non_shared_length=0` enables the seed-free 100% full-prompt shared mode (all requests share the exact same prompt without unique seeds); when combined with `target_hit_rate=1.0`, `requests.input_length.mode` must be `"fixed"` with `value > block_size`, and `prefix_cache.groups.overrides` is unsupported. Because vLLM does not cache the final complete block when a prompt ends on an exact block boundary, `N × block_size + 1` is recommended so only a 1-token incomplete tail block remains uncached. Scenario loading verifies every input-length mode can contain the non-shared region.
 
 ### 8.4 `minimum_non_shared_length`
 
-Minimum non-shared tokens per formal request. Defaults to `seed_blocks × block_size` and cannot be smaller. The maximum public prefix is `floor((input_length - minimum_non_shared_length) / block_size) × block_size`. Extra space beyond the seed is filled with the natural GSM8K suffix.
+Non-negative integer specifying minimum non-shared tokens per formal request. Defaults to `seed_blocks × block_size` and cannot be smaller; `0` is allowed together with `seed_blocks=0` for the 100% full-prompt shared mode. The maximum public prefix is `floor((input_length - minimum_non_shared_length) / block_size) × block_size`. Extra space beyond the seed is filled with the natural GSM8K suffix.
 
 ### 8.5 `groups.count`
 
@@ -399,6 +399,7 @@ Units are percentage points, not relative percent. Both are warning-only and do 
 | `config` | `./plugins/prefix_cache/config_examples/prefix_cache_perf.py` | AISBench Python template rendered by `run`; `--config` can override it for one invocation. |
 | `work_dir` | `./outputs/default` | AISBench base directory; child logs are written below its timestamped `logs/infer/`. |
 | `extra_args` | `{}` | Key/value object appended to the AISBench perf command. `{"--num-warmups":0}` expands to `--num-warmups 0` and disables AISBench warmup, not plugin warmup. Scalars emit one value, arrays emit multiple values, `true` emits a switch without a value, and `false` omits it. |
+| `steady_state` | `false` | Boolean; `true` selects AISBench `StablePerfMetricCalculator` (CSV Stage=`stable`), `false` uses `DefaultPerfMetricCalculator` (CSV Stage=`total`). |
 | `dataset` | See below | Dataset reader, prompt, and evaluation role. |
 | `model` | See below | API streaming, retry, concurrency, and generation settings. |
 
@@ -424,7 +425,7 @@ Units are percentage points, not relative percent. Both are warning-only and do 
 | `batch_size` | `1` | Positive concurrency base; a cold lane remains serialized by the plugin. |
 | `generation_kwargs` | `{'temperature':0,'ignore_eos':true}` | JSON generation parameters merged into vLLM requests. |
 
-The complete `aisbench` section may be omitted and omitted fields receive current defaults. `config` and `work_dir` must be non-empty strings. `extra_args` must be a JSON object whose keys are CLI option names beginning with `-`; the default is `{}`. The old flat string-list form is rejected, so migrate `["--num-warmups","0"]` to `{"--num-warmups":0}`. Plugin types, artifact paths, routing, and inferencer contracts are not replaceable through Scenario.
+The complete `aisbench` section may be omitted and omitted fields receive current defaults. `config` and `work_dir` must be non-empty strings. `steady_state` must be a boolean (default `false`). `extra_args` must be a JSON object whose keys are CLI option names beginning with `-`; the default is `{}`. The old flat string-list form is rejected, so migrate `["--num-warmups","0"]` to `{"--num-warmups":0}`. Plugin types, artifact paths, routing, and inferencer contracts are not replaceable through Scenario.
 
 ## 12. `multimodal`
 

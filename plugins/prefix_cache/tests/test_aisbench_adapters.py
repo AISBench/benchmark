@@ -349,12 +349,14 @@ class DatasetAdapterTest(unittest.TestCase):
                 "dp_rank": 1,
                 "lane_sequence": 3,
                 "max_tokens": 12,
+                "shared_prefix_tokens": 32,
             },
             {
                 "sequence_index": 1,
                 "request_id": "req-1",
                 "group_id": "group-b",
                 "max_tokens": 24,
+                "shared_prefix_tokens": 0,
             },
         ]
         module.validate_artifacts = MagicMock(return_value={"valid": True})
@@ -388,10 +390,12 @@ class DatasetAdapterTest(unittest.TestCase):
                 "group_id": "group-a",
                 "lane_sequence": 3,
                 "cache_mode": "cold",
+                "shared_prefix_tokens": 32,
             },
         )
         self.assertIsNone(dataset[1]["dp_rank"])
         self.assertIsNone(dataset[1]["lane_sequence"])
+        self.assertEqual(dataset[1]["shared_prefix_tokens"], 0)
         module.validate_artifacts.assert_called_once_with(manifest_path.resolve())
 
     def test_prefix_dataset_rejects_count_and_route_order_mismatches(self):
