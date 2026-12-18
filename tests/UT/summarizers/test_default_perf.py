@@ -486,6 +486,74 @@ class TestDefaultPerfSummarizer(unittest.TestCase):
         np.testing.assert_array_equal(result["nested_data"], mock_numpy_data)
 
     @patch('ais_bench.benchmark.summarizers.default_perf.DefaultPerfSummarizer._load_details_perf_data')
+    @patch('ais_bench.benchmark.summarizers.default_perf.DefaultPerfSummarizer._get_dataset_abbr')
+    @patch('ais_bench.benchmark.summarizers.default_perf.plot_sorted_request_timelines')
+    @patch('ais_bench.benchmark.summarizers.default_perf.build_perf_metric_calculator_from_cfg')
+    @patch('ais_bench.benchmark.summarizers.default_perf.DefaultPerfSummarizer._dump_calculated_perf_data')
+    @patch('ais_bench.benchmark.summarizers.default_perf.DefaultPerfSummarizer._pick_up_results')
+    @patch('ais_bench.benchmark.summarizers.default_perf.DefaultPerfSummarizer._output_to_screen')
+    @patch('ais_bench.benchmark.summarizers.default_perf.add_actual_rps_to_chart')
+    @patch('ais_bench.benchmark.summarizers.default_perf.osp.exists')
+    def test_summarize_rps_post_time_with_plain_list(self, mock_exists, mock_add_rps,
+                      mock_output_to_screen, mock_pick_up_results,
+                      mock_dump_calculated_perf_data, mock_build_perf_metric_calculator_from_cfg,
+                      mock_plot_sorted_request_timelines, mock_get_dataset_abbr, mock_load_details_perf_data):
+        """RPS post-processing accepts a plain Python list of start_time values
+        (not just numpy arrays) and normalises them against the earliest time.
+        This also catches the original list-minus-float crash."""
+        mock_get_dataset_abbr.return_value = "test_ds"
+        # start_time as a plain Python list, deliberately unordered
+        mock_load_details_perf_data.return_value = {
+            "start_time": [10.75, 10.25],
+            "end_time": [11.0, 11.0],
+            "ttft": [0.5, 0.5]
+        }
+        # RPS chart file exists, plot file does not (avoid unrelated branches)
+        mock_exists.return_value = True
+        mock_plot_sorted_request_timelines.return_value = True
+        mock_build_perf_metric_calculator_from_cfg.return_value = MagicMock()
+        mock_pick_up_results.return_value = {"test_model/test_ds": []}
+
+        summarizer = DefaultPerfSummarizer(self.config, self.calculator_cfg)
+        summarizer.logger = MagicMock()
+        summarizer.summarize()
+
+        mock_add_rps.assert_called_once()
+        _, post_time_list = mock_add_rps.call_args[0]
+        np.testing.assert_array_almost_equal(post_time_list, [0.5, 0.0])
+
+    @patch('ais_bench.benchmark.summarizers.default_perf.DefaultPerfSummarizer._load_details_perf_data')
+    @patch('ais_bench.benchmark.summarizers.default_perf.DefaultPerfSummarizer._get_dataset_abbr')
+    @patch('ais_bench.benchmark.summarizers.default_perf.plot_sorted_request_timelines')
+    @patch('ais_bench.benchmark.summarizers.default_perf.build_perf_metric_calculator_from_cfg')
+    @patch('ais_bench.benchmark.summarizers.default_perf.DefaultPerfSummarizer._dump_calculated_perf_data')
+    @patch('ais_bench.benchmark.summarizers.default_perf.DefaultPerfSummarizer._pick_up_results')
+    @patch('ais_bench.benchmark.summarizers.default_perf.DefaultPerfSummarizer._output_to_screen')
+    @patch('ais_bench.benchmark.summarizers.default_perf.add_actual_rps_to_chart')
+    @patch('ais_bench.benchmark.summarizers.default_perf.osp.exists')
+    def test_summarize_rps_skips_empty_start_time(self, mock_exists, mock_add_rps,
+                      mock_output_to_screen, mock_pick_up_results,
+                      mock_dump_calculated_perf_data, mock_build_perf_metric_calculator_from_cfg,
+                      mock_plot_sorted_request_timelines, mock_get_dataset_abbr, mock_load_details_perf_data):
+        """An empty start_time list must skip add_actual_rps_to_chart entirely."""
+        mock_get_dataset_abbr.return_value = "test_ds"
+        mock_load_details_perf_data.return_value = {
+            "start_time": [],
+            "end_time": [],
+            "ttft": []
+        }
+        mock_exists.return_value = True
+        mock_plot_sorted_request_timelines.return_value = True
+        mock_build_perf_metric_calculator_from_cfg.return_value = MagicMock()
+        mock_pick_up_results.return_value = {"test_model/test_ds": []}
+
+        summarizer = DefaultPerfSummarizer(self.config, self.calculator_cfg)
+        summarizer.logger = MagicMock()
+        summarizer.summarize()
+
+        mock_add_rps.assert_not_called()
+
+    @patch('ais_bench.benchmark.summarizers.default_perf.DefaultPerfSummarizer._load_details_perf_data')
     def test_summarize_non_service_model(self, mock_load_details_perf_data):
         """测试summarize方法对非service模型的处理"""
         # 修改model_cfg，使其不是service类型
