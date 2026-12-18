@@ -60,6 +60,19 @@ class TestSummarizePlot(unittest.TestCase):
         np.testing.assert_array_almost_equal(adj_starts, np.array([0.0, 1.0]))
         np.testing.assert_array_almost_equal(adj_ends, np.array([0.5, 1.5]))
 
+    def test_responses_timeline_keeps_terminal_time_and_skips_missing_ttft(self):
+        terminal_timed = np.array([True, True])
+        first, starts, ends, _ = summarize_plot.preprocess_data(
+            np.array([0.0, 1.0]), np.array([None, 0.5]), np.array([2.0, 1.5002]), terminal_timed
+        )
+        self.assertTrue(np.isnan(first[0]))
+        np.testing.assert_allclose(ends, [2.0, 1.5002])
+        red, blue = summarize_plot.generate_timeline_traces(starts, ends, first, [0, 1], "s", terminal_timed)
+        np.testing.assert_allclose(red.x[np.isfinite(red.x)], [1.0, 1.5])
+        np.testing.assert_allclose(blue.x[np.isfinite(blue.x)], [1.5, 1.5002])
+        self.assertIn("First text to response end", red.hovertext[3])
+        self.assertTrue(summarize_plot.is_non_streaming_scenario([None, None]))
+
     @patch('ais_bench.benchmark.utils.visualization.summarize_plot.make_subplots')
     @patch('plotly.graph_objects.Figure')
     def test_plot_sorted_request_timelines_streaming(self, mock_figure, mock_make_subplots):
