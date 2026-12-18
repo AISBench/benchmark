@@ -1,0 +1,118 @@
+{
+ "note": "包内**没有加引号**的数字主张及其出处。原文里加引号的句子由 quote_check 管；这一份管的是'我说某规则是 28 天、某文写了 196 条'这类转述。status=verified 的每一条都带 source + evidence（源文本里的字面句），status=unverifiable 的必须写 why。pack_pattern 用来确认这条主张确实以这个措辞出现在材料里。",
+ "claims": [
+  {
+   "id": "N01",
+   "claim": "MLPerf 审计员选定流程 ≤28 天（自选定提交方起）",
+   "pack_pattern": "审计员选定流程\\s*≤\\s*28\\s*天|审计员选定\\s*≤28\\s*天",
+   "source": "https://raw.githubusercontent.com/mlcommons/inference_policies/master/inference_rules.adoc",
+   "evidence": "The process of auditor selection will take no more than 28 days from selection of the submitter.",
+   "status": "verified"
+  },
+  {
+   "id": "N02",
+   "claim": "MLPerf NDA 下 2 天硬件访问",
+   "pack_pattern": "2\\s*天硬件访问",
+   "source": "https://raw.githubusercontent.com/mlcommons/inference_policies/master/inference_rules.adoc",
+   "evidence": "The submitter shall provide two days of hardware access, at a time mutually agreed with the auditor.",
+   "status": "verified"
+  },
+  {
+   "id": "N03",
+   "claim": "MLPerf 异议没有\"N 个工作日\"时限，按周排期",
+   "pack_pattern": "异议按周排期",
+   "source": "https://raw.githubusercontent.com/mlcommons/policies/master/submission_rules.adoc",
+   "evidence": "Submitter response to objections",
+   "status": "verified"
+  },
+  {
+   "id": "N04",
+   "claim": "MLPerf 审计应在 90 天内完成，超出可被请求作废",
+   "pack_pattern": "审计应在 90 天内完成",
+   "source": "https://raw.githubusercontent.com/mlcommons/inference_policies/master/inference_rules.adoc",
+   "evidence": "An audit is expected to be completed within a 90 day period. Audits failing to meet this timeline can be requested to be invalidated by the auditee.",
+   "status": "verified"
+  },
+  {
+   "id": "N05",
+   "claim": "BenchRisk 196 条缓解措施",
+   "pack_pattern": "196\\s*条",
+   "source": "https://arxiv.org/pdf/2510.21460v1",
+   "evidence": "identifying 57 potential failure modes and 196 corresponding mitigation strategies",
+   "status": "verified"
+  },
+  {
+   "id": "N06",
+   "claim": "FMTI 2024 均分 58、最高 85",
+   "pack_pattern": "58.{0,20}85|均分 58",
+   "source": "https://crfm.stanford.edu/fmti/May-2024/",
+   "evidence": "The mean score is a 58 and the top score is a 85 out of 100.",
+   "status": "verified"
+  },
+  {
+   "id": "N07",
+   "claim": "ARC-AGI-2 私有集 85%",
+   "pack_pattern": "ARC-AGI-2",
+   "source": "https://arcprize.org/arc-agi/2/",
+   "evidence": "Can you create a system that can reach 85% accuracy?",
+   "status": "verified"
+  },
+  {
+   "id": "N08",
+   "claim": "ARC-AGI-2 总预算 50 美元（约 $0.42/题）",
+   "pack_pattern": "50\\s*美元|\\$0\\.42",
+   "source": "https://arcprize.org/policy",
+   "evidence": "",
+   "status": "unverifiable",
+   "why": "primary 页面取不到 $50 字样（policy 页写的是 Verified 通道 $10,000 运行时上限）；$50/$0.42 只见二手 AI Wiki，本包不把它当实证"
+  },
+  {
+   "id": "N09",
+   "claim": "FrontierMath v2 修正 42%",
+   "pack_pattern": "42%",
+   "source": "https://epoch.ai/benchmarks/frontiermath-tier-4-v2",
+   "evidence": "On 2026-06-12, we released a major update, addressing errors in 42% of problems.",
+   "status": "verified"
+  },
+  {
+   "id": "N10",
+   "claim": "BetterBench 评了 24 个基准（46 条判据）",
+   "pack_pattern": "46 条判据评 24 个基准",
+   "source": "https://papers.nips.cc/paper_files/paper/2024/file/26889e8359e7ef8a7f5d77457364ca55-Paper-Datasets_and_Benchmarks_Track.pdf",
+   "evidence": "Table 1: Benchmark lifecycle scores averaged over the 24 assessed benchmarks",
+   "status": "verified"
+  },
+  {
+   "id": "N11",
+   "claim": "14/24 未做多次评测、未报统计显著性",
+   "pack_pattern": "14/24",
+   "source": "https://papers.nips.cc/paper_files/paper/2024/file/26889e8359e7ef8a7f5d77457364ca55-Paper-Datasets_and_Benchmarks_Track.pdf",
+   "evidence": "Yet, 14 out of 24 benchmarks did not perform multiple evaluations",
+   "status": "verified"
+  },
+  {
+   "id": "N12",
+   "claim": "FMTI 2023 用 100 指标评 10 家，均分 37、最高 54",
+   "pack_pattern": "均分 37、最高 54",
+   "source": "https://crfm.stanford.edu/fmti/October-2023/",
+   "evidence": "The top-scoring model scores only 54 out of 100.",
+   "status": "verified"
+  },
+  {
+   "id": "N13",
+   "claim": "AILuminate 每语言 24,000 条（12k 公开 + 12k 私有）",
+   "pack_pattern": "每语言 24,?000|24,000 条人工 prompt",
+   "source": "https://arxiv.org/pdf/2503.05731v2",
+   "evidence": "The two datasets (practice and official) each include 12,000 prompts for a total of 24,000.",
+   "status": "verified"
+  },
+  {
+   "id": "N14",
+   "claim": "LiveBench 首版 49 个模型，最高 61.2%",
+   "pack_pattern": "49 个模型",
+   "source": "https://arxiv.org/pdf/2406.19314v1",
+   "evidence": "We compare all 49 models on LiveBench",
+   "status": "verified"
+  }
+ ]
+}

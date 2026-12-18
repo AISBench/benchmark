@@ -1,0 +1,179 @@
+{
+ "note": "本包内每条'逐字'引文的出处对照表。verify_quotes.py 会逐条去源里找原句。任何人都可以改这个文件、加自己的条目再跑一遍。 2026-12-05：新增 Q10–Q15，把 14 条最佳实践里 5 条\"抄自来源\"的做法挂到原句上。",
+ "quotes": [
+  {
+   "id": "Q01",
+   "quote": "国内首个面向算力、模型算法、智能系统与产品、行业应用、安全治理等人工智能全产业链的评测基准——“求索”4.0版 今天（10月13日）正式发布。",
+   "source": "http://news.cnr.cn/native/gd/20261013/t20261013_527840886.shtml"
+  },
+  {
+   "id": "Q02",
+   "quote": "“求索”人工智能国家标准评测基准体系3.0正式发布",
+   "source": "http://finance.people.com.cn/n1/2026/0107/c1004-40640873.html"
+  },
+  {
+   "id": "Q03",
+   "quote": "此次会议接收了“求索”LMBench大模型测试基准相关研究论文。",
+   "source": "https://jxaiqtc.jxufe.edu.cn/news-show-202.html"
+  },
+  {
+   "id": "Q04",
+   "quote": "17 out of 24 benchmarks do not provide easy-to-run scripts to replicate the results reported in the initial paper, and 4 out of 24 only provide scripts to replicate part of the results.",
+   "source": "https://papers.nips.cc/paper_files/paper/2024/file/26889e8359e7ef8a7f5d77457364ca55-Paper-Datasets_and_Benchmarks_Track.pdf"
+  },
+  {
+   "id": "Q05",
+   "quote": "DeepSWE: 4 of 113 golds failed their own verifiers. SWE-bench Pro: 3 of 731. Terminal-Bench 2.1: 6 of 89.",
+   "source": "https://www.june.kim/assets/how-to-audit-a-benchmark.pdf"
+  },
+  {
+   "id": "Q06",
+   "quote": "14 developers submitted transparency reports that they have validated and approved for public release.",
+   "source": "https://crfm.stanford.edu/fmti/May-2024/"
+  },
+  {
+   "id": "Q07",
+   "quote": "In each round, up to two submissions will be audited: one at random from all submissions, and either zero or one selected by the review committee.",
+   "source": "https://raw.githubusercontent.com/mlcommons/inference_policies/master/inference_rules.adoc"
+  },
+  {
+   "id": "Q08",
+   "quote": "AISBench训练基准的参考实现，来自各企业贡献者与个人贡献者贡献。",
+   "source": "https://gitee.com/organizations/aisbench/projects"
+  },
+  {
+   "id": "Q09",
+   "quote": "AISBench推理基准的参考实现，来自各企业贡献者与个人贡献者贡献。",
+   "source": "https://gitee.com/organizations/aisbench/projects"
+  },
+  {
+   "id": "Q10",
+   "quote": "In each round, up to two submissions will be audited: one at random from all submissions, and either zero or one selected by the review committee.",
+   "source": "https://raw.githubusercontent.com/mlcommons/inference_policies/master/inference_rules.adoc",
+   "note": "B01/B02 的\"抽检\"依据"
+  },
+  {
+   "id": "Q11",
+   "quote": "An audit is expected to be completed within a 90 day period. Audits failing to meet this timeline can be requested to be invalidated by the auditee.",
+   "source": "https://raw.githubusercontent.com/mlcommons/inference_policies/master/inference_rules.adoc",
+   "note": "B03 备注的依据：90 天指审计完成期，不是发布后挑战期"
+  },
+  {
+   "id": "Q12",
+   "quote": "Results that cannot be replicated are not valid results.",
+   "source": "https://raw.githubusercontent.com/mlcommons/inference_policies/master/inference_rules.adoc",
+   "note": "可复跑是有效性前提，B01 的底层理由"
+  },
+  {
+   "id": "Q13",
+   "quote": "All submissions must be confirmed in this manner or they will be disregarded.",
+   "source": "https://raw.githubusercontent.com/mlcommons/policies/master/submission_rules.adoc",
+   "note": "\"提交回执\"这一做法的直接依据"
+  },
+  {
+   "id": "Q14",
+   "quote": "All task files (including `README.md` and `task.json`) contain a \"canary\" string, which should not be edited. This is to prevent benchmark tasks from leaking into web-scraped training data.",
+   "source": "https://raw.githubusercontent.com/google/BIG-bench/main/README.md",
+   "note": "B09 canary 的依据；\"反查是否进语料\"仍是我方操作化说法"
+  },
+  {
+   "id": "Q15",
+   "quote": "The answer key passes its own test (the gold clause).",
+   "source": "https://www.june.kim/assets/how-to-audit-a-benchmark.pdf",
+   "method": "整句匹配（空白归一），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "B05 gold 自检"
+  },
+  {
+   "id": "Q16",
+   "quote": "Furthermore, we find that considering only the longest contaminated substring generally provides a better signal than considering a union of all contaminated substrings, as was common practice in previous studies, and that doing model and benchmark specific threshold analysis greatly increases the specificity of the results.",
+   "source": "https://arxiv.org/pdf/2411.03923",
+   "method": "整句匹配（空白归一），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "B08 最长污染子串"
+  },
+  {
+   "id": "Q17",
+   "quote": "smaller n is better and even one occurrence in the pre-training data matters: both using values of n larger than 8 and setting a minimal count higher than one for occurrence in the pre-training corpus leads to false negatives",
+   "source": "https://arxiv.org/pdf/2411.03923",
+   "method": "整句匹配（空白归一），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "B08 n 与 mincount"
+  },
+  {
+   "id": "Q18",
+   "quote": "LiveBench is scored automatically according to the objective ground truth without the use of an LLM judge",
+   "source": "https://arxiv.org/pdf/2406.19314v1",
+   "method": "整句匹配（空白归一），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "B13 不用 LLM 判官"
+  },
+  {
+   "id": "Q19",
+   "quote": "New Crosswalk with ISO/IEC 42001: 2023 Shows International Alignment",
+   "source": "https://aiverifyfoundation.sg/resources/",
+   "method": "整句匹配（空白归一），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "B14 crosswalk"
+  },
+  {
+   "id": "Q20",
+   "quote": "MLCommons also generated reserve prompts that can be rotated through the official dataset and monitored for evidence of overfitting.",
+   "source": "https://arxiv.org/pdf/2503.05731v2",
+   "method": "整句匹配（空白归一），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "B12 轮换"
+  },
+  {
+   "id": "Q21",
+   "quote": "The submitter may confirm results as final and receive an email receipt.",
+   "source": "https://raw.githubusercontent.com/mlcommons/policies/master/submission_rules.adoc",
+   "method": "整句匹配（空白归一），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "B01 回执"
+  },
+  {
+   "id": "Q22",
+   "quote": "整合集纳了超过70个评测数据集，合计提供了超过40万个模型评测问题",
+   "source": "https://www.shlab.org.cn/news/5443498",
+   "method": "整句匹配（空白归一），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "OpenCompass 规模"
+  },
+  {
+   "id": "Q23",
+   "quote": "To date, OpenCompass supports the evaluation of over 100 datasets",
+   "source": "https://arxiv.org/html/2605.19276",
+   "method": "整句匹配（空白归一、去标签），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "OpenCompass 扩到 100+"
+  },
+  {
+   "id": "Q24",
+   "quote": "we release all raw model prompts and completions publicly for further analysis, as well as a general modular toolkit",
+   "source": "https://arxiv.org/abs/2211.09110",
+   "method": "整句匹配（空白归一），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "HELM 早已公开原始 prompt 与补全"
+  },
+  {
+   "id": "Q25",
+   "quote": "GPT-4 is a reliable judge to automatically evaluate human preferences",
+   "source": "https://arxiv.org/html/2307.15020v1",
+   "method": "整句匹配（空白归一、去标签），现场取自出处原文",
+   "date": "2026-12-06",
+   "status": "verified",
+   "note": "SuperCLUE 用 GPT-4 当评审，与 LiveBench 免 judge 构成对照"
+  }
+ ]
+}

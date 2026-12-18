@@ -1,0 +1,10 @@
+{"id": "q01", "domain": "电力", "grader": "numeric", "gold": "5 万千瓦", "note": "换用可解析单位的数值判分"}
+{"id": "q02", "domain": "电力", "grader": "norm", "gold": "提高电压等级", "note": "简答题，归一化比对"}
+{"id": "q03", "domain": "电力", "grader": "numeric", "gold": "0.95", "note": "无量纲数值，允许无单位"}
+{"id": "q04", "domain": "医疗", "grader": "choice", "gold": "B", "note": "单选题，容忍尾点号"}
+{"id": "q05", "domain": "医疗", "grader": "choice", "gold": "C.", "note": "容忍尾点号"}
+{"id": "q06", "domain": "钢铁", "grader": "numeric", "gold": "1200 兆瓦", "note": "装机容量"}
+{"id": "q07", "domain": "钢铁", "grader": "choice", "gold": "以上都不是", "note": "文字选项不再要求字母集合"}
+{"id": "q08", "domain": "通用", "grader": "norm", "gold": "A、B", "note": "多选题，归一化后去标点"}
+{"id": "q09", "domain": "通用", "grader": "norm", "gold": "在满足安全约束的前提下优先保障居民负荷并同步调整备用容量", "note": "长答案不再截断"}
+{"id": "q10", "domain": "通用", "grader": "exact", "gold": "是", "note": "判断题"}
