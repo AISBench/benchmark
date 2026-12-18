@@ -5,6 +5,7 @@ ipdb
 jieba
 Levenshtein
 lxml
+lynxteds>=0.3.0
 nltk
 numpy
 Polygon3

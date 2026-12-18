@@ -233,6 +233,14 @@ class TEDS(object):
         scores = dict(zip(samples, scores))
         return scores
 
+
+try:
+    # The same TEDS scores from a compiled kernel; the class above is used when lynxteds is not installed.
+    from lynxteds import TEDS  # noqa: F811
+except ImportError:
+    pass
+
+
 @METRIC_REGISTRY.register("TEDS")
 class call_TEDS():
     def __init__(self, samples):
