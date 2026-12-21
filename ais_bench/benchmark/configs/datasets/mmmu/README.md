@@ -9,22 +9,32 @@ MMMU是一个面向大学水平的跨学科图文推理评测集，从教学用�
 - 该数据集实现对齐 evalscope，数据来源为 ModelScope 数据集 `AI-ModelScope/MMMU`，默认评估 `validation` 划分。
 - 配置文件 [mmmu_gen.py](mmmu_gen.py) 中默认从 `{工具根路径}/ais_bench/datasets/mmmu` 读取本地 parquet 数据文件。
 - 默认 prompt 已在 [mmmu_gen.py](mmmu_gen.py) 中以 `MULT_CHOICE_PROMPT` 和 `OPEN_PROMPT` 暴露，用户可直接修改配置文件来自定义选择题和开放题提示词。
-- 建议部署在`{工具根路径}/ais_bench/datasets`目录下（数据集任务中设置的默认路径）。以 linux 上部署为例，具体执行步骤如下：
+
+从仓库根目录执行以下任一组命令。推荐使用 ModelScope CLI 直接下载数据文件，无需安装 Git LFS。
+
 ```bash
-# linux服务器内，处于工具根路径下
-cd ais_bench/datasets
-git lfs install
-git clone https://www.modelscope.cn/datasets/AI-ModelScope/MMMU.git mmmu
+python -m pip install modelscope
+modelscope download --dataset AI-ModelScope/MMMU --local_dir ais_bench/datasets/mmmu
 ```
-- 在`{工具根路径}/ais_bench/datasets`目录下执行`tree mmmu/`查看目录结构，若能看到各学科目录或 parquet 数据文件，则说明数据集部署成功。
-    ```
-    mmmu
-    ├── Accounting
-    │   └── validation-*.parquet
-    ├── Agriculture
-    │   └── validation-*.parquet
-    └── ...
-    ```
+
+也可以使用 Git LFS 下载。若克隆后只得到指针文件，在仓库根目录执行最后一条命令拉取实际数据。
+
+```bash
+git lfs install
+git clone https://www.modelscope.cn/datasets/AI-ModelScope/MMMU.git ais_bench/datasets/mmmu
+git -C ais_bench/datasets/mmmu lfs pull
+```
+
+在仓库根目录执行 `tree ais_bench/datasets/mmmu` 查看目录结构。仅有文件名不能确认下载成功。默认评测需要各学科的 `validation-*.parquet` 数据文件，若文件以 `version https://git-lfs.github.com/spec/v1` 开头，说明仍是指针文件。
+
+```text
+mmmu
+├── Accounting
+│   └── validation-*.parquet
+├── Agriculture
+│   └── validation-*.parquet
+└── ...
+```
 
 ## 可用数据集任务
 ### mmmu_gen
