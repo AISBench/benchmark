@@ -108,11 +108,23 @@ class GPQASimpleEvalDataset(BaseDataset):
 
 @TEXT_POSTPROCESSORS.register_module()
 def GPQA_Simple_Eval_postprocess(text: str) -> str:
-    """Extract the last GPQA choice, including optional dollar delimiters."""
+    """Prefer the last explicit answer, then an unambiguous first or last choice line."""
     ANSWER_PATTERN = r'(?i)ANSWER\s*:\s*\$?([A-D])\$?'
     matches = re.findall(ANSWER_PATTERN, text)
-    
+
     if matches:
         # 返回最后一个匹配项，通常是最终确定的答案
         return matches[-1]
-    return None
+
+    # A model may put its choice on a separate line before or after the explanation.
+    lines = text.strip().splitlines()
+    choice = None
+    for index, line in enumerate(lines):
+        match = re.fullmatch(r'(?:#{1,6}[ \t]+)?(?:\*\*([A-D])\*\*|([A-D]))', line.strip())
+        if not match:
+            continue
+        candidate = match[1] or match[2]
+        if index not in (0, len(lines) - 1) or (choice and choice != candidate):
+            return None
+        choice = candidate
+    return choice
