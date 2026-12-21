@@ -55,8 +55,21 @@ if ! grep -q "Warmup finished" ${LOG_4}; then
     exit $ret_failed
 fi
 
+# Assert the warmup summary reports the configured count AND that all
+# warmup requests actually succeeded. Checking only "Total Count: 4" would
+# still pass if a run reported "Success Count: 3, Failed Count: 0".
 if ! grep -q "Total Count: 4" ${LOG_4}; then
     echo "Can't find 'Total Count: 4' in ${LOG_4}"
+    exit $ret_failed
+fi
+
+if ! grep -q "Success Count: 4" ${LOG_4}; then
+    echo "Can't find 'Success Count: 4' in ${LOG_4}"
+    exit $ret_failed
+fi
+
+if ! grep -q "Failed Count: 0" ${LOG_4}; then
+    echo "Can't find 'Failed Count: 0' in ${LOG_4}"
     exit $ret_failed
 fi
 
