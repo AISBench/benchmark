@@ -1,13 +1,43 @@
 # MMMU_Pro
 中文 | [English](README_en.md)
 ## 数据集简介
-MMLU-Pro 是 2024 年由滑铁卢大学等高校研究人员及 MMMU 团队联合推出的，兼具多学科文本理解与多模态推理能力的升级基准数据集，它分为侧重文本推理的版本（含 12K 跨学科复杂问题，合并为 14 个学科大类）与多模态版本（含 3460 个多模态问题，涵盖六大核心学科）两类，前者整合了原始 MMLU 优质问题、STEM 网站题目等多来源内容并剔除了琐碎问题，后者则过滤掉纯文本模型可解答的问题以保证多模态依赖性，均用于更严格地评估 AI 模型能力。
-- options10 是相对于原始 MMLU 的 4 个选项做出的升级，将每个问题的候选选项扩充至 10 个，这一改动大幅降低了模型靠随机猜测答对题目的概率，同时迫使模型开展更深层次的推理，还让模型得分对提示变化的敏感度降至 2%，显著提升了基准测试的稳健性。
-- vision 数据是该数据集的核心多模态设置，这类数据把问题嵌入到截图或照片等图像中，形成仅视觉输入的测试样本，且多模态版本中此类视觉样本与标准格式样本各有 1730 个，它要求模型从图像中提取文本和视觉信息并融合处理来答题，以此测试模型无缝整合视觉与文本信息的能力，更贴合现实世界的应用场景。
+MMMU-Pro 用图文选择题评估跨学科推理能力。标准版分别提供题干、选项和图片，纯视觉版将题干与选项也放进图片中。
 
-> 🔗 数据集主页[https://huggingface.co/datasets/MMMU/MMMU_Pro](https://huggingface.co/datasets/MMMU/MMMU_Pro)
+> 🔗 [MMMU-Pro 数据集主页](https://huggingface.co/datasets/MMMU/MMMU_Pro)
 
-## 数据集部署
+## 按 Kimi Vendor Verifier 评测
+
+`mmmu_pro_kvv_gen` 对齐 [KVV 的 mmmu 任务](https://github.com/MoonshotAI/Kimi-Vendor-Verifier/blob/28399351e21dfb5ed94d509c7fb1874b1fea7d20/mmmu_pro_vision.py)。它读取 [Hugging Face 固定快照](https://huggingface.co/datasets/MMMU/MMMU_Pro/tree/0d7426df4ccb3d8704a992fe6850abee7c262127) 中 `standard (10 options)` 的 `test` 集，共 1,730 题。每题按编号先发送所有 JPEG 图片，再发送保留 `<image N>` 标记的原题、实际选项和 KVV 提示词。选项数量随题目变化。
+
+```bash
+ais_bench --models vllm_api_mmmu_pro_kvv --datasets mmmu_pro_kvv_gen \
+  --url http://127.0.0.1:8000 --model-name "$MODEL_NAME" --num-warmups 0
+```
+
+将 `MODEL_NAME` 设为服务实际提供的模型名。`--url` 只填服务根地址，客户端自动追加 `/v1/chat/completions`。首次运行需要访问 Hugging Face。离线运行时，将[数据集配置](mmmu_pro_kvv_gen.py)中的 `path` 改为快照根目录的绝对路径，保留 `README.md` 和 `standard (10 options)/test-*.parquet` 两个分片。
+
+[模型预设](../../models/vllm_api/vllm_api_mmmu_pro_kvv.py)采用 [KVV 的开源 K3 推理参数](https://github.com/MoonshotAI/Kimi-Vendor-Verifier/blob/28399351e21dfb5ed94d509c7fb1874b1fea7d20/run_eval.sh#L213-L251)，即 `reasoning_effort=max`、`temperature=1.0`、`top_p=0.95`、`max_tokens=98304`、流式输出、并发 50、单轮评测。对比两端时使用相同的模型、部署方式和推理档位。`--generation-kwargs` 会替换整组生成参数。开源 K2 服务可在上述命令后追加下表对应的参数。
+
+| KVV 模式 | 追加参数 |
+| --- | --- |
+| K2 开启思考 | `--max-out-len 65536 --generation-kwargs '{"temperature":1.0,"top_p":0.95,"chat_template_kwargs":{"thinking":true}}'` |
+| K2 关闭思考 | `--max-out-len 65536 --generation-kwargs '{"temperature":0.6,"top_p":0.95,"chat_template_kwargs":{"thinking":false}}'` |
+
+使用 Kimi 官方接口时，请根据 [KVV 的 kimi 模式](https://github.com/MoonshotAI/Kimi-Vendor-Verifier/blob/28399351e21dfb5ed94d509c7fb1874b1fea7d20/eval.py#L30-L77)设置 `thinking` 等参数。
+
+### 请求失败和重试
+
+[MMMU-Pro 专用客户端](../../../models/api_models/mmmu_pro_kvv_api.py)遇到断流、无效 JSON、流内错误或普通 HTTP 错误时，会等待后重新请求整题。每次尝试独立保存正文、推理和用量，只提交成功的一次。收到 `[DONE]` 或 `finish_reason` 可正常结束。两者都没有就结束的流会重试。每题默认最多发送 4 次（含首次），`--retry 0` 或 `--retry 1` 都只发送一次。重试耗尽后，该题写入失败文件并从计分分母中剔除。超时沿用 AISBench 的设置。
+
+与 KVV 使用的 Inspect AI 0.3.158 一样，HTTP 400、403、422 中标明上下文超长或内容过滤的特定错误会把错误消息交给评分器。无法解析时也会触发随机选择。请检查预测 JSONL 的 `kvv_request` 字段，其中 `attempts` 和 `http_status` 记录请求次数及最终状态码，`retry_errors` 记录先前失败的类型，`error_code` 标出作为正文计分的 API 错误。
+
+### 评分
+
+评分器只解析最终正文，优先检查最后一次 `Answer:`。若其余匹配规则也无法确定选项，则与 KVV 一样从该题的有效选项随机抽取，重复评分可能有差异。`random_fallbacks` 记录随机抽取次数。`scored` 是参与评分的题数，`failed` 是未计分的失败请求数。比较全量结果前确认 `scored=1730` 且 `failed=0`。
+
+`accuracy` 是百分数。`kvv_accuracy` 和 `kvv_stderr` 分别为正确率和均值标准误，均按 0 到 1 的比例报告。完整精度见 `results/<模型简称>/mmmu_pro_kvv.json`。加 `--dump-eval-details` 可查看逐题结果。
+
+## 原有 TSV 任务的数据集部署
 - 对该数据集的精度测评对齐OpenCompass的多模态测评工具VLMEvalkit，数据集格式为OpenCompass提供的tsv文件
 - 数据集下载：opencompass提供的链接🔗options10数据 [https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_10c.tsv](https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_10c.tsv)🔗 vision数据[https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_V.tsv](https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_V.tsv)。
 - 建议部署在`{工具根路径}/ais_bench/datasets`目录下（数据集任务中设置的默认路径），以linux上部署为例，具体执行步骤如下：
@@ -30,6 +60,7 @@ wget https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_V.tsv
 #### 基本信息
 |任务名称|简介|评估指标|few-shot|prompt格式|配套文件导入方式|对应源码配置文件路径|
 | --- | --- | --- | --- | --- | --- | --- |
+|mmmu_pro_kvv_gen|KVV 图文选择题评测|accuracy, kvv_accuracy, kvv_stderr|0-shot|图文消息|`from ais_bench.benchmark.configs.datasets.mmmu_pro.mmmu_pro_kvv_gen import mmmu_pro_datasets as datasets`|[mmmu_pro_kvv_gen.py](mmmu_pro_kvv_gen.py)|
 |mmmu_pro_options10_cot_gen|mmmu_pro options10数据集思维链生成式任务|acc|0-shot|字符串格式|`from ais_bench.benchmark.configs.datasets.mmmu_pro.mmmu_pro_options10_cot_gen import mmmu_pro_datasets as datasets`|[mmmu_pro_options10_cot_gen.py](mmmu_pro_options10_cot_gen.py)|
 |mmmu_pro_options10_gen|mmmu_pro options10数据集生成式任务|acc|0-shot|字符串格式|`from ais_bench.benchmark.configs.datasets.mmmu_pro.mmmu_pro_options10_gen import mmmu_pro_datasets as datasets`|[mmmu_pro_options10_gen.py](mmmu_pro_options10_gen.py)|
 |mmmu_pro_vision_cot_gen|mmmu_pro vision数据集思维链生成式任务|acc|0-shot|字符串格式|`from ais_bench.benchmark.configs.datasets.mmmu_pro.mmmu_pro_vision_cot_gen import mmmu_pro_datasets as datasets`|[mmmu_pro_vision_cot_gen.py](mmmu_pro_vision_cot_gen.py)|
