@@ -1,5 +1,8 @@
 import json
+from importlib import import_module
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch, MagicMock
 
 import pandas as pd
@@ -405,6 +408,100 @@ class TestMMMUProVisionDatasetLoad(unittest.TestCase):
         mock_csv.return_value = self._make_df()
         ds = MMMUProVisionDataset.load("/fake/path.tsv", is_cot=False)
         self.assertIsInstance(ds, Dataset)
+
+
+class TestOfficialMMMUPro(unittest.TestCase):
+
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.standard = self.root / 'standard (10 options)'
+        self.standard.mkdir()
+        self.image = {'path': 'ignored.png', 'bytes': b'image bytes'}
+
+    def _write(self, directory, rows, name='test-00000-of-00001.parquet'):
+        pd.DataFrame(rows).to_parquet(directory / name, index=False)
+
+    def _row(self, sample_id, count, answer):
+        return dict(id=sample_id, subject='Test', options=str([f'opt{i}' for i in range(count)]),
+                    answer=answer, question='See <image 1>', image_1=self.image)
+
+    def test_preserve_official_labels_and_variable_choices(self):
+        rows = [self._row('validation_Design_15', 10, 'D'),
+                self._row('validation_Art_Theory_4', 10, 'H'),
+                self._row('short', 4, 'C'), self._row('long', 12, 'L')]
+        self._write(self.standard, rows)
+        (self.root / 'MMMU_Pro_10c.tsv').write_text('obsolete', encoding='utf-8')
+        ds = MMMUProOptions10Dataset.load(str(self.root), is_cot=True)
+        self.assertEqual(list(ds['id']), [r['id'] for r in rows])
+        self.assertEqual(list(json.loads(ds[2]['answer'])[0]), list('ABCD'))
+        self.assertIn('L. opt11', ds[3]['content'])
+        scores = MMMUProCotEvaluator().score(['Answer: D', 'Answer: H', 'Answer: C', 'Answer: L'],
+                                            list(ds['answer']))
+        self.assertEqual(scores['Overall'], 100)
+        self.assertEqual(MMMUProEvaluator().score(['C', 'C'], list(ds['answer'])[:2])['Overall'], 0)
+
+    def test_all_configs_keep_k_and_l(self):
+        for setting in ('options10', 'vision'):
+            for suffix in ('gen', 'cot_gen'):
+                task = f'mmmu_pro_{setting}_{suffix}'
+                with self.subTest(task=task):
+                    module = import_module(f'ais_bench.benchmark.configs.datasets.mmmu_pro.{task}')
+                    cfg = module.mmmu_pro_datasets[0]
+                    self.assertEqual(cfg['path'], 'ais_bench/datasets/mmmu_pro')
+                    proc = cfg['eval_cfg']['pred_postprocessor']
+                    for letter in 'KL':
+                        self.assertEqual(proc['type'](f'Answer: {letter}', proc['options']), letter)
+
+    def test_vision_uses_embedded_image_only(self):
+        vision = self.root / 'vision'
+        vision.mkdir()
+        self._write(vision, [dict(id='v', subject='Art', image=self.image,
+                                  options="['left', 'right']", answer='B')])
+        sample = MMMUProVisionDataset.load(str(self.root))[0]
+        image = next((vision / 'images').glob('*.png'))
+        self.assertEqual(image.read_bytes(), self.image['bytes'])
+        self.assertIn(str(image), sample['content'])
+        self.assertNotIn('left', sample['content'])
+        self.assertEqual(json.loads(sample['answer']), [{'A': 'left', 'B': 'right'}, 'B', 'Art'])
+
+    def test_multi_image_order_and_missing_image(self):
+        row = self._row('x', 4, 'A')
+        row.update(question='<image 2> before <image 1>', image_2={'bytes': b'other image'})
+        self._write(self.standard, [row])
+        content = MMMUProOptions10Dataset.load(str(self.root))[0]['content']
+        paths = {p.read_bytes(): str(p) for p in (self.standard / 'images').glob('*')}
+        self.assertLess(content.index(paths[b'other image']), content.index(paths[b'image bytes']))
+        row['image_1'] = None
+        self._write(self.standard, [row])
+        with self.assertRaisesRegex(ValueError, 'image'):
+            MMMUProOptions10Dataset.load(str(self.root))
+
+    def test_missing_shard_does_not_fall_back_to_tsv(self):
+        self._write(self.standard, [self._row('x', 4, 'A')], 'test-00001-of-00002.parquet')
+        (self.root / 'MMMU_Pro_10c.tsv').touch()
+        with self.assertRaisesRegex(ValueError, 'Incomplete'):
+            MMMUProOptions10Dataset.load(str(self.root))
+
+    def test_duplicate_id_and_invalid_answer(self):
+        row = self._row('x', 4, 'C')
+        self._write(self.standard, [row, row])
+        with self.assertRaisesRegex(ValueError, 'Duplicate'):
+            MMMUProOptions10Dataset.load(str(self.root))
+        self._write(self.standard, [self._row('x', 4, 'E')])
+        with self.assertRaisesRegex(ValueError, 'answer'):
+            MMMUProOptions10Dataset.load(str(self.root))
+
+    def test_legacy_directory_and_explicit_tsv(self):
+        self.standard.rmdir()
+        path = self.root / 'MMMU_Pro_10c.tsv'
+        pd.DataFrame([dict(index=0, question='Q', A='left', B='right', answer='B',
+                           category='Test', image_path='legacy.png')]).to_csv(path, sep='\t', index=False)
+        legacy = MMMUProOptions10Dataset.load(str(self.root))[0]
+        self.assertEqual(json.loads(legacy['answer'])[1], 'B')
+        self.standard.mkdir()
+        self.assertEqual(MMMUProOptions10Dataset.load(str(path))[0], legacy)
 
 
 if __name__ == '__main__':

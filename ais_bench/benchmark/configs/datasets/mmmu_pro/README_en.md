@@ -1,30 +1,52 @@
 # MMMU_Pro
 English | [中文](README.md)
 ## Dataset Introduction
-MMLU-Pro is an upgraded benchmark dataset jointly launched by researchers from the University of Waterloo and other institutions, as well as the MMMU team, in 2024. It combines multi-disciplinary text understanding and multi-modal reasoning capabilities. It is divided into a version that focuses on text reasoning (including 12K interdisciplinary complex problems) There are two types: the merged version (with 14 major subject categories) and the multimodal version (containing 3,460 multimodal questions, covering six core disciplines). The former integrates high-quality original MMLU questions, STEM website questions and other multi-source content and eliminates trivial questions, while the latter filters out questions that can be answered by the plain text model to ensure multimodal dependence. All are used for more rigorous assessment of the capabilities of AI models.
-- options10 is an upgrade compared to the original MMLU's four options, expanding the number of candidate options for each question to ten. This change significantly reduces the probability of the model answering questions correctly through random guessing, forces the model to conduct deeper reasoning, and lowers the sensitivity of the model's score to changes in prompts to 2%. Significantly enhanced the robustness of benchmark tests.
-- vision data is the core multimodal setup of this dataset. This type of data embeds questions into images such as screenshots or photos, forming test samples with only visual input. In the multimodal version, there are 1,730 such visual samples and 1,730 standard format samples. It requires the model to extract text and visual information from the images and fuse and process them to answer questions. This test model's ability to seamlessly integrate visual and text information is more in line with real-world application scenarios.
 
-> 🔗 Dataset Homepage [https://huggingface.co/datasets/MMMU/MMMU_Pro](https://huggingface.co/datasets/MMMU/MMMU_Pro)
+MMMU-Pro tests multimodal reasoning across disciplines. The [official snapshot](https://huggingface.co/datasets/MMMU/MMMU_Pro/tree/0d7426df4ccb3d8704a992fe6850abee7c262127) provides 1,730 test questions per setting used here.
+
+- `options10` uses `standard (10 options)` with interleaved text and images. The actual number of choices varies from 2 to 12. The loader preserves their order and the original answer label.
+- `vision` presents the question and choices in an image.
 
 ## Dataset Deployment
-- The accuracy evaluation of this dataset was aligned with OpenCompass's multimodal evaluation tool VLMEvalkit, and the dataset format was the tsv file provided by OpenCompass
-- Dataset download：opencompass provided link🔗options10 [https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_10c.tsv](https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_10c.tsv)🔗 vision [https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_V.tsv](https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_V.tsv)。
-- It is recommended to deploy the dataset in the directory `{tool_root_path}/ais_bench/datasets` (the default path set for dataset tasks). Taking deployment on a Linux server as an example, the specific execution steps are as follows:
+
+Run the following from the repository root in the AISBench Python environment. The revision is pinned so that questions, images and labels come from the same release. To download just one setting, keep only its entry in `allow_patterns`.
+
 ```bash
-# Within the Linux server, under the tool root path
-cd ais_bench/datasets
-mkdir mmmu_pro
-cd mmmu_pro
-wget https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_10c.tsv
-wget https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_V.tsv
+python - <<'PY'
+from huggingface_hub import snapshot_download
+
+snapshot_download(
+    repo_id="MMMU/MMMU_Pro",
+    repo_type="dataset",
+    revision="0d7426df4ccb3d8704a992fe6850abee7c262127",
+    allow_patterns=["standard (10 options)/test-*.parquet", "vision/test-*.parquet"],
+    local_dir="ais_bench/datasets/mmmu_pro",
+)
+PY
 ```
-- Execute `tree mmmu_pro/` in the directory `{tool_root_path}/ais_bench/datasets` to check the directory structure. If the directory structure matches the one shown below, the dataset has been deployed successfully:
-    ```
-    mmmu_pro
-    ├── MMMU_Pro_10c.tsv
-    └── MMMU_Pro_V.tsv
-    ```
+
+The four tasks use `ais_bench/datasets/mmmu_pro` by default. With both settings installed, the expected shards are as follows.
+
+```text
+mmmu_pro
+├── standard (10 options)
+│   ├── test-00000-of-00002.parquet
+│   └── test-00001-of-00002.parquet
+└── vision
+    ├── test-00000-of-00004.parquet
+    ├── test-00001-of-00004.parquet
+    ├── test-00002-of-00004.parquet
+    └── test-00003-of-00004.parquet
+```
+
+For each setting, the loader prefers its Parquet subdirectory and caches extracted images under `images/` there. If that subdirectory exists but shards are missing, complete the download before retrying. If it is absent, the loader reads the corresponding legacy OpenCompass file (`MMMU_Pro_10c.tsv` or `MMMU_Pro_V.tsv`) in the root of the dataset. Set `path` directly to the TSV file to explicitly use it.
+
+**Reproducing scores.** The official snapshot corrects labels, questions and choices relative to the legacy TSV. For example, the answers to `validation_Design_15` and `validation_Art_Theory_4` are D and H. When switching versions, rerun inference in a fresh output directory. Record the revision and the SHA-256 hashes of the shards used with your results. For both settings, run the following in Bash.
+
+```bash
+cd ais_bench/datasets/mmmu_pro
+sha256sum 'standard (10 options)'/test-*.parquet vision/test-*.parquet
+```
 
 ## Available Dataset Tasks
 #### Basic Information
