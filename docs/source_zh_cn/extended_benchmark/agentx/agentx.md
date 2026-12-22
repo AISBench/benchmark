@@ -106,12 +106,13 @@ ais_bench --mode agentx \
   --agentx-dataset-variant 256k \
   --agentx-run-mode benchmark \
   --agentx-duration 900 \
+  --cooldown 10 \
   --agentx-python /opt/venvs/agentx113/bin/python \
   --work-dir ./agentx_bench
 ```
 
 - 上例使用官方公共语料（由 AgentX 下载）；如需离线或自定义语料，追加 `--agentx-dataset-path`，此时有效结果的口径为 `internal_only`。
-- 多个并发档之间默认等待 5 秒，可用 `--cooldown` 调整（`--cooldown 0` 关闭）；单档无档间等待。
+- 多个并发档之间默认等待 5 秒，可用 `--cooldown` 调整（上例设为 10 秒，`--cooldown 0` 关闭）；单档无档间等待。
 
 #### 2.2.3 高级配置
 
@@ -131,7 +132,6 @@ ais_bench --mode agentx \
 ```
 
 - `--agentx-env` 可重复，`KEY=VALUE` 格式，只作用于 AgentX 子进程。
-- `--cooldown` 控制档间等待：多档之间默认等待 5 秒，`--cooldown 0` 关闭；单档无档间等待。
 - `--agentx-dataset-path` 指定的本地语料会在非 smoke 模式下校验 `traces.jsonl` 的 sha256 与官方登记值，不一致直接失败；smoke 允许继续并记录不一致。
 
 **追加 AgentX 原始参数**

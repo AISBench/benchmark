@@ -106,12 +106,13 @@ ais_bench --mode agentx \
   --agentx-dataset-variant 256k \
   --agentx-run-mode benchmark \
   --agentx-duration 900 \
+  --cooldown 10 \
   --agentx-python /opt/venvs/agentx113/bin/python \
   --work-dir ./agentx_bench
 ```
 
 - The example above uses the official public corpus (downloaded by AgentX). For offline or custom corpora, append `--agentx-dataset-path`; in that case the comparison scope of valid results is `internal_only`.
-- Multiple concurrency levels wait 5 seconds by default between levels; adjust it with `--cooldown` (`--cooldown 0` disables the wait). A single level has no between-level wait.
+- Multiple concurrency levels wait 5 seconds by default between levels; adjust it with `--cooldown` (set to 10 seconds in the example above; `--cooldown 0` disables the wait). A single level has no between-level wait.
 
 #### 2.2.3 Advanced configuration
 
@@ -131,7 +132,6 @@ ais_bench --mode agentx \
 ```
 
 - `--agentx-env` can be repeated in `KEY=VALUE` format and only affects the AgentX subprocess.
-- `--cooldown` controls the wait between levels: multiple levels wait 5 seconds by default, and `--cooldown 0` disables the wait; a single level has no between-level wait.
 - The local corpus specified by `--agentx-dataset-path` has its `traces.jsonl` sha256 checked against the officially registered value in non-smoke mode; a mismatch fails immediately. Smoke runs continue and record the mismatch.
 
 **Appending raw AgentX arguments**
