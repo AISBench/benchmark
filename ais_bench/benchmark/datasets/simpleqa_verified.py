@@ -63,7 +63,11 @@ class SimpleQAVerifiedDataset(BaseDataset):
                 raise ValueError(f"Duplicate original_index: {identity}")
             seen.add(identity)
             row["original_index"] = identity
-        test = Dataset.from_list(rows)
+        # Dataset.from_list infers columns from the first record only.
+        columns = dict.fromkeys(key for row in rows for key in row)
+        test = Dataset.from_dict(
+            {key: [row.get(key) for row in rows] for key in columns}
+        )
         return DatasetDict(train=test.select([]), test=test)
 
 
@@ -99,20 +103,41 @@ class SimpleQAVerifiedEvaluator(BaseEvaluator):
             "NOT ATTEMPTED": "C",
         }.get(text.strip().upper())
 
-    def score(self, predictions, references):
+    def score(self, predictions, references, gold=None):
         if not references or len(predictions) != len(references):
             return {"error": "Empty references or mismatched prediction count"}
+        # JudgeInfer stores the original prediction UUID in gold. Eval reads
+        # references from the question dataset, where they are answer strings.
+        if gold is None:
+            gold = [None] * len(predictions)
+        if len(gold) != len(predictions):
+            return {"error": "Mismatched judge UUID count"}
         grades = [self.parse_grade(text) for text in predictions]
         invalid = grades.count(None)
         details = [
-            {"judge_output": text, "model_pred_uuid": ref, "grade": grade}
-            for text, ref, grade in zip(predictions, references, grades)
+            {
+                "judge_output": text,
+                "model_pred_uuid": uuid,
+                "grade": grade,
+                "pred": grade,
+                "answer": ref,
+                "correct": grade == "A",
+            }
+            for text, ref, uuid, grade in zip(predictions, references, gold, grades)
         ]
         if invalid:
             return {
                 "error": f"{invalid} invalid judge outputs; metrics withheld",
                 "invalid_judge_count": invalid,
                 "details": details,
+                "diagnostics": {
+                    "invalid_judge_count": invalid,
+                    "details": [
+                        {"model_pred_uuid": uuid, "judge_output": text}
+                        for uuid, text, grade in zip(gold, predictions, grades)
+                        if grade is None
+                    ],
+                },
             }
         total = len(grades)
         correct = grades.count("A")

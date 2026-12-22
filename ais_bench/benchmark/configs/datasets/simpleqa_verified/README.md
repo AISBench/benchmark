@@ -25,4 +25,6 @@ wget -O simpleqa_verified/simpleqa_verified.csv https://huggingface.co/datasets/
 | --- | --- | --- | --- | --- | --- | --- |
 |simpleqa_verified_gen_0_shot_chat|生成简短事实答案，由模型裁判评分|accuracy, accuracy_given_attempted, f1|0-shot|对话格式|`from ais_bench.benchmark.configs.datasets.simpleqa_verified.simpleqa_verified_gen_0_shot_chat import simpleqa_verified_datasets as datasets`|[simpleqa_verified_gen_0_shot_chat.py](simpleqa_verified_gen_0_shot_chat.py)|
 
+在命令行加入 `--dump-eval-details` 后，可以在结果 JSON 的 `details` 中查看每题的原始模型预测标识 `model_pred_uuid`、裁判标签 `predictions` 和正误 `correct`。若出现无效裁判标签，无论是否启用该选项，结果文件都只保存 `error` 和 `diagnostics`，不参与指标汇总。`diagnostics` 按出现错误的评测轮次列出 `invalid_judge_count` 和 `details`，后者仅包含无效样本的 `model_pred_uuid` 和原始裁判回复 `judge_output`。
+
 运行前，在配置文件的 `judge_infer_cfg.judge_model` 中填写裁判模型名称、服务地址及凭据。默认模型名为 `gpt-4.1`，`localhost:8005` 是待替换的服务地址。裁判使用[数据卡引用的评分模板（v9）](https://www.kaggle.com/code/nanliao7/simpleqa-verified-benchmark-starter-code)，将回复判为正确（A）、错误（B）或未作答（C）。`accuracy` 为正确数除以总题数，`accuracy_given_attempted` 为正确数除以作答数，`f1` 为二者的调和平均值，取值范围均为 0–1。无有效作答时，后两项为 0。裁判返回无效标签时，报告 `invalid_judge_count` 并停止计算指标。使用替代裁判时，请同时报告其模型名称。

@@ -2,12 +2,15 @@ import csv
 import json
 
 import pytest
+from mmengine.config import ConfigDict
 
 from ais_bench.benchmark.datasets.simpleqa_verified import (
     SimpleQAVerifiedDataset,
     SimpleQAVerifiedEvaluator,
     SimpleQAVerifiedJudgeDataset,
 )
+from ais_bench.benchmark.summarizers.default import DefaultSummarizer
+from ais_bench.benchmark.tasks.openicl_eval import OpenICLEvalTask
 
 
 @pytest.fixture
@@ -87,6 +90,13 @@ def test_metrics_expect_official_f1():
     assert "error" in SimpleQAVerifiedEvaluator().score(["A"], [])
 
 
+def test_score_missing_uuid_expect_no_answer_as_uuid():
+    evaluator = SimpleQAVerifiedEvaluator()
+    result = evaluator.score(["A"], ["Gold"])
+    assert result["details"][0]["model_pred_uuid"] is None
+    assert "error" in evaluator.score(["A"], ["Gold"], gold=[])
+
+
 def test_judge_merge_expect_matching_uuid_and_prompt(data_file):
     judge = object.__new__(SimpleQAVerifiedJudgeDataset)
     row = judge._process_single_item(
@@ -162,3 +172,91 @@ def test_jsonl_metadata_expect_preserved(tmp_path):
         "answer": "a",
         "topic": "science",
     }
+
+
+def test_jsonl_late_metadata_expect_all_columns(tmp_path):
+    path = tmp_path / "data.jsonl"
+    rows = [
+        {"original_index": 1, "problem": "q1", "answer": "a", "year": 2020},
+        {"original_index": 2, "problem": "q2", "answer": "b", "topic": "science"},
+    ]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    dataset = SimpleQAVerifiedDataset.load(str(path))["test"]
+    assert dataset["topic"] == [None, "science"]
+    assert dataset["year"] == [2020, None]
+
+
+def _run_eval(tmp_path, grades, dump_details):
+    source = tmp_path / "data.csv"
+    source.write_text(
+        "original_index,problem,answer\n0,Q0,Gold-0\n1,Q1,Gold-1\n", encoding="utf-8"
+    )
+    dataset = {
+        "type": "SimpleQAVerifiedDataset",
+        "abbr": "simpleqa-verified-judge",
+        "path": str(source),
+        "reader_cfg": {"input_columns": ["problem"], "output_column": "answer"},
+        "infer_cfg": {"inferencer": {"type": "GenInferencer"}},
+        "eval_cfg": {"evaluator": {"type": "SimpleQAVerifiedEvaluator"}},
+    }
+    cfg = ConfigDict(
+        models=[{"abbr": "model"}],
+        datasets=[[dataset]],
+        work_dir=str(tmp_path),
+        cli_args={},
+        eval={"runner": {"task": {"dump_details": dump_details}}},
+    )
+    # JudgeInfer restores model IDs but may write records in a different order.
+    predictions = tmp_path / "predictions/model/simpleqa-verified-judge.jsonl"
+    predictions.parent.mkdir(parents=True)
+    with predictions.open("w", encoding="utf-8") as handle:
+        for i in (1, 0):
+            record = {
+                "id": i,
+                "uuid": f"judge-{i}",
+                "gold": f"uuid-{i}",
+                "origin_prompt": f"prompt-{i}",
+                "prediction": grades[i],
+            }
+            handle.write(json.dumps(record) + "\n")
+    OpenICLEvalTask(cfg).run(None)
+    output = tmp_path / "results/model/simpleqa-verified-judge.json"
+    summary_cfg = ConfigDict(
+        models=cfg.models, datasets=[dataset], work_dir=str(tmp_path)
+    )
+    _, parsed, _, _ = DefaultSummarizer(summary_cfg)._pick_up_results()
+    return json.loads(output.read_text(encoding="utf-8")), parsed["model"]
+
+
+def test_eval_valid_judge_expect_uuid_and_correctness(tmp_path):
+    result, summary = _run_eval(tmp_path, ["A", "C"], dump_details=True)
+    assert summary["simpleqa-verified-judge"]["accuracy"] == 0.5
+    assert result["accuracy"] == 0.5
+    assert result["type"] == "GEN"
+    for i, grade in enumerate(["A", "C"]):
+        detail = result["details"][str(i)]
+        assert detail["model_pred_uuid"] == [f"uuid-{i}"]
+        assert detail["references"] == [f"Gold-{i}"]
+        assert detail["predictions"] == [grade]
+        assert detail["correct"] == [i == 0]
+
+
+def test_eval_valid_judge_without_dump_expect_metrics_only(tmp_path):
+    result, _ = _run_eval(tmp_path, ["B", "A"], dump_details=False)
+    assert result["accuracy"] == 0.5
+    assert "details" not in result
+    assert "diagnostics" not in result
+
+
+@pytest.mark.parametrize("dump_details", [False, True])
+def test_eval_invalid_judge_expect_diagnostics_only(tmp_path, dump_details):
+    result, summary = _run_eval(tmp_path, ["A", "?"], dump_details)
+    assert summary == {}
+    assert result["error"]
+    assert set(result) == {"error", "diagnostics"}
+    assert result["diagnostics"] == [
+        {
+            "invalid_judge_count": 1,
+            "details": [{"model_pred_uuid": "uuid-1", "judge_output": "?"}],
+        }
+    ]

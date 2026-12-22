@@ -327,7 +327,11 @@ class OpenICLEvalTask(BaseTask):
                     new_key = 'model_postprocess_' + key
                     result[new_key] = model_result[key]
 
-            if self.dump_details and 'BFCL' in self.dataset_cfg.get("type", ""):
+            if 'error' in result and 'diagnostics' in result:
+                # Keep only the evaluator's explicit diagnostics, even when
+                # details are disabled. Partial replica scores are not valid.
+                result = {'error': result['error'], 'diagnostics': result['diagnostics']}
+            elif self.dump_details and 'BFCL' in self.dataset_cfg.get("type", ""):
                 self.logger.info("BFCL evaluation - saving only bad case details")
             elif self.dump_details:
                 details = result.get('details', None)
@@ -356,7 +360,8 @@ class OpenICLEvalTask(BaseTask):
         if 'error' in result:
             self.logger.warning(
                 f'Task {task_abbr_from_cfg(self.cfg)}: {result["error"]}')
-            return
+            if 'diagnostics' not in result:
+                return
         elif model_result is None:
             result_wo_details = self._get_loggable_result(result)
             self.logger.info(
@@ -462,6 +467,8 @@ class OpenICLEvalTask(BaseTask):
                 result['origin_prediction'] = pred_dicts[i]['prediction']
                 result['predictions'] = str(predictions[i])
                 result['references'] = str(references[i])
+            if not ppl_flag and details is not None and 'model_pred_uuid' in details[i]:
+                result['model_pred_uuid'] = details[i]['model_pred_uuid']
             results[str(i)] = result
         return results
 
