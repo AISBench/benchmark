@@ -33,9 +33,14 @@ GRADE_TO_LABEL = {
     "NOT ATTEMPTED": "not_attempted",
 }
 
-_GRADE_PATTERN = re.compile(
-    r"(?<![A-Za-z0-9_])(CORRECT|INCORRECT|NOT[ _]ATTEMPTED|[ABC])(?![A-Za-z0-9_])",
+_GRADE_WORD_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9_])(CORRECT|INCORRECT|NOT[ _]ATTEMPTED)(?![A-Za-z0-9_])",
     re.IGNORECASE,
+)
+
+_GRADE_FIELD_PATTERN = re.compile(
+    r"(?i:\b(?:grade|answer|verdict|judg(?:e)?ment|final\s+answer)\b)"
+    r"\s*(?:is\s*[:：]?|[:：])\s*[\"'`(\[]?([ABCabc])(?![A-Za-z0-9_])"
 )
 
 
@@ -62,8 +67,15 @@ def parse_grade(response: str) -> Optional[str]:
 
     grades = {
         GRADE_TO_LABEL[match.upper()]
-        for match in _GRADE_PATTERN.findall(text)
+        for match in _GRADE_WORD_PATTERN.findall(text)
     }
+    # Single letters are only accepted as the whole answer (handled above) or
+    # as an explicit grade field. This avoids treating articles such as the
+    # "a" in "I need a reference." as a grade.
+    grades.update(
+        GRADE_TO_LABEL[match.upper()]
+        for match in _GRADE_FIELD_PATTERN.findall(text)
+    )
     if len(grades) == 1:
         return grades.pop()
     return None
@@ -128,8 +140,18 @@ class SimpleQAVerifiedDataset(BaseDataset):
                     + ", ".join(sorted(missing))
                 )
             for row in reader:
+                missing_fields = [
+                    field
+                    for field in ("problem", "answer")
+                    if row.get(field) is None or not row.get(field).strip()
+                ]
+                if missing_fields:
+                    raise ValueError(
+                        f"SimpleQA Verified csv row {reader.line_num} is missing "
+                        "required field(s): " + ", ".join(missing_fields)
+                    )
                 sample = {
-                    field: row.get(field, "") for field in SIMPLEQA_VERIFIED_FIELDS
+                    field: row.get(field) or "" for field in SIMPLEQA_VERIFIED_FIELDS
                 }
                 samples.append(sample)
 

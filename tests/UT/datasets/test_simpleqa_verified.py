@@ -29,6 +29,10 @@ class TestParseGrade(unittest.TestCase):
         self.assertEqual(parse_grade("The answer is A."), "correct")
         self.assertEqual(parse_grade("A: CORRECT"), "correct")
 
+    def test_lowercase_article_is_not_a_grade(self):
+        self.assertIsNone(parse_grade("I need a reference."))
+        self.assertIsNone(parse_grade("I need an A."))
+
     def test_conflicting_or_empty_grades(self):
         self.assertIsNone(parse_grade("A or B"))
         self.assertIsNone(parse_grade(""))
@@ -233,6 +237,34 @@ class TestSimpleQAVerifiedDataset(unittest.TestCase):
             self._write_csv(csv_path, ["problem"], [{"problem": "Q"}])
             with self.assertRaises(ValueError):
                 SimpleQAVerifiedDataset.load(csv_path)
+
+    @patch(
+        "ais_bench.benchmark.datasets.simpleqa_verified.get_data_path",
+        side_effect=lambda path: path,
+    )
+    def test_short_row_missing_answer(self, _mock_get_path):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            csv_path = os.path.join(tmp_dir, "short.csv")
+            with open(csv_path, "w", encoding="utf-8", newline="") as f:
+                f.write("problem,answer\nWhat is the answer?\n")
+            with self.assertRaises(ValueError) as ctx:
+                SimpleQAVerifiedDataset.load(csv_path)
+            self.assertIn("row 2", str(ctx.exception))
+            self.assertIn("answer", str(ctx.exception))
+
+    @patch(
+        "ais_bench.benchmark.datasets.simpleqa_verified.get_data_path",
+        side_effect=lambda path: path,
+    )
+    def test_blank_required_field(self, _mock_get_path):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            csv_path = os.path.join(tmp_dir, "blank.csv")
+            with open(csv_path, "w", encoding="utf-8", newline="") as f:
+                f.write("problem,answer\nWhat is the answer?,\n")
+            with self.assertRaises(ValueError) as ctx:
+                SimpleQAVerifiedDataset.load(csv_path)
+            self.assertIn("row 2", str(ctx.exception))
+            self.assertIn("answer", str(ctx.exception))
 
 
 if __name__ == "__main__":
