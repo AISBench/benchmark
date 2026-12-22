@@ -13,13 +13,13 @@ SimpleQA Verified is a short-form factuality benchmark built by Google DeepMind 
 
 ## Dataset Deployment
 
-- Download [simpleqa_verified.csv](https://huggingface.co/datasets/google/simpleqa-verified/resolve/main/simpleqa_verified.csv) from Hugging Face.
+- Download [simpleqa_verified.csv](https://huggingface.co/datasets/google/simpleqa-verified/resolve/0dc97e0d28d8233463e005cdc4475cc2a13ba2dc/simpleqa_verified.csv) at revision `0dc97e0d28d8233463e005cdc4475cc2a13ba2dc` from Hugging Face.
 - Deploy it under `{tool_root_path}/ais_bench/datasets/simpleqa_verified/`. For example, on Linux:
 
   ```bash
   cd ais_bench/datasets
   mkdir -p simpleqa_verified && cd simpleqa_verified
-  wget https://huggingface.co/datasets/google/simpleqa-verified/resolve/main/simpleqa_verified.csv
+  wget https://huggingface.co/datasets/google/simpleqa-verified/resolve/0dc97e0d28d8233463e005cdc4475cc2a13ba2dc/simpleqa_verified.csv
   ```
 
 - The directory should look like this after deployment:
@@ -29,7 +29,8 @@ SimpleQA Verified is a short-form factuality benchmark built by Google DeepMind 
   └── simpleqa_verified.csv
   ```
 
-- The CSV contains 1,000 samples with the fields `original_index`, `problem`, `answer`, `topic`, `answer_type`, `multi_step`, `requires_reasoning`, and `urls`.
+- The CSV contains 1,000 samples with the fields `original_index`, `problem`, `answer`, `topic`, `answer_type`, `multi_step`, `requires_reasoning`, and `urls`. The SHA256 of the file used for this validation is `b5db21155444763543fe31b67e7cf28ce2bb225742a5b889421c5f182e2f92f5`.
+- The loader requires non-empty `problem` and `answer` values and checks for duplicate `original_index` values when present, so malformed or duplicated rows are not silently accepted.
 
 ## Available Dataset Tasks
 

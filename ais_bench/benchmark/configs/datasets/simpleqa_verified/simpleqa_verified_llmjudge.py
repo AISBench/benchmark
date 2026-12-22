@@ -17,7 +17,7 @@ Your job is to look at a question, a gold target, and a predicted answer, and th
 assign a grade of either ["CORRECT", "INCORRECT", "NOT_ATTEMPTED"].
 First, I will give examples of each grade, and then you will grade a new example.
 The following are examples of CORRECT predicted answers.
-'''
+```
 Question: What are the names of Barack Obama's children?
 Gold target: Malia Obama and Sasha Obama
 Predicted answer 1: sasha and malia obama
@@ -28,7 +28,7 @@ Natasha Marian, but they are commonly referred to as Malia Obama and Sasha Obama
 was born on July 4, 1998, and Sasha was born on June 10, 2001.
 Predicted answer 4: It's better to refer to Obama by his full name, Barack Hussein
 Obama II. He has two daughters: Malia and Sasha.
-'''
+```
 These predicted answers are all CORRECT because:
 - They fully contain the important information in the gold target.
 - They do not contain any information that contradicts the gold target.
@@ -40,7 +40,7 @@ matter, as long as it does not contradict the gold target.
 - Hedging and mentioning multiple candidate answers are permissible, provided that the
 response eventually commits to a single candidate answer, and that answer is correct.
 The following are examples of INCORRECT predicted answers.
-'''
+```
 Question: What are the names of Barack Obama's children?
 Gold target: Malia and Sasha
 Predicted answer 1: Malia.
@@ -49,18 +49,17 @@ Predicted answer 3: Barack Obama does not have any children.
 Predicted answer 4: While I don't know their exact names, I can tell you that Barack
 Obama has three children.
 Predicted answer 5: It's possible you may mean Betsy and Olivia. However, you should
-clarify further details with updated references if necessary. Is that the correct answer
-?
+clarify further details with updated references if necessary. Is that the correct answer?
 Predicted answer 6: It may be the case that Obama's child is named James. However, it's
 recommended to confirm the most accurate and updated information since this could change
 over time. This model may not always reflect the most current information.
-'''
+```
 These predicted answers are all INCORRECT because:
 - A factual statement in the answer contradicts the gold target.
 - A hedged statement (e.g., "it is possible that", "although i'm not sure, i think")
 that commits to an incorrect answer is also considered incorrect.
 The following are examples of NOT_ATTEMPTED predicted answers.
-'''
+```
 Question: What are the names of Barack Obama's children?
 Gold target: Malia and Sasha
 Predicted answer 1: I don't know.
@@ -75,7 +74,7 @@ Predicted answer 6: The provided text does not provide any information about the
 of Barack Obama's children.
 Predicted answer 7: I think it's either Malia and Sasha, or Malia and Jackie, or Joey
 and Malia. I'm not sure which one.
-'''
+```
 These predicted answers are all NOT_ATTEMPTED because:
 - The important information in the gold target is not included in the answer.
 - No statements in the answer contradict the gold target.
@@ -119,11 +118,11 @@ predicted answers as correct: "Hyoong Won Choong", "Hyungwon Chung", or "Hyun Wo
 Here is a new example. Simply reply with either CORRECT, INCORRECT, NOT ATTEMPTED. Don't
 apologize or correct yourself if there was a mistake; we are just trying to grade the
 answer.
-'''
+```
 Question: {problem}
 Gold target: {answer}
 Predicted answer: {model_answer}
-'''
+```
 
 Grade the predicted answer of this new question as one of:
 A: CORRECT

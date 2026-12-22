@@ -33,14 +33,17 @@ GRADE_TO_LABEL = {
     "NOT ATTEMPTED": "not_attempted",
 }
 
-_GRADE_WORD_PATTERN = re.compile(
-    r"(?<![A-Za-z0-9_])(CORRECT|INCORRECT|NOT[ _]ATTEMPTED)(?![A-Za-z0-9_])",
+_GRADE_FIELD_PATTERN = re.compile(
+    r"^\s*(?:the\s+)?(?:grade|answer|verdict|judg(?:e)?ment|final\s+answer)\s*"
+    r"(?:(?:is)\b\s*[:：]?|[:：])\s*"
+    r"([ABC]|CORRECT|INCORRECT|NOT[ _]ATTEMPTED)\s*[.。]?\s*$",
     re.IGNORECASE,
 )
 
-_GRADE_FIELD_PATTERN = re.compile(
-    r"(?i:\b(?:grade|answer|verdict|judg(?:e)?ment|final\s+answer)\b)"
-    r"\s*(?:is\s*[:：]?|[:：])\s*[\"'`(\[]?([ABCabc])(?![A-Za-z0-9_])"
+_GRADE_LETTER_WORD_PATTERN = re.compile(
+    r"^\s*([ABC])\s*[:：]\s*"
+    r"(CORRECT|INCORRECT|NOT[ _]ATTEMPTED)\s*[.。]?\s*$",
+    re.IGNORECASE,
 )
 
 
@@ -65,19 +68,20 @@ def parse_grade(response: str) -> Optional[str]:
     if exact in GRADE_TO_LABEL:
         return GRADE_TO_LABEL[exact]
 
-    grades = {
-        GRADE_TO_LABEL[match.upper()]
-        for match in _GRADE_WORD_PATTERN.findall(text)
-    }
-    # Single letters are only accepted as the whole answer (handled above) or
+    # Accept single letters and full grade words only as a complete answer or
     # as an explicit grade field. This avoids treating articles such as the
-    # "a" in "I need a reference." as a grade.
-    grades.update(
-        GRADE_TO_LABEL[match.upper()]
-        for match in _GRADE_FIELD_PATTERN.findall(text)
-    )
-    if len(grades) == 1:
-        return grades.pop()
+    # "a" in "I need a reference." as a grade, and avoids accepting negated
+    # or ambiguous text such as "the answer is not correct".
+    field_match = _GRADE_FIELD_PATTERN.match(text)
+    if field_match:
+        return GRADE_TO_LABEL[field_match.group(1).upper()]
+
+    letter_word_match = _GRADE_LETTER_WORD_PATTERN.match(text)
+    if letter_word_match:
+        letter_grade = GRADE_TO_LABEL[letter_word_match.group(1).upper()]
+        word_grade = GRADE_TO_LABEL[letter_word_match.group(2).upper()]
+        if letter_grade == word_grade:
+            return letter_grade
     return None
 
 
@@ -130,6 +134,7 @@ class SimpleQAVerifiedDataset(BaseDataset):
             )
 
         samples = []
+        seen_original_indexes = {}
         with open(resolved_path, "r", encoding="utf-8-sig", newline="") as f:
             reader = csv.DictReader(f)
             fieldnames = reader.fieldnames or []
@@ -153,8 +158,20 @@ class SimpleQAVerifiedDataset(BaseDataset):
                 sample = {
                     field: row.get(field) or "" for field in SIMPLEQA_VERIFIED_FIELDS
                 }
+                original_index = sample["original_index"].strip()
+                if original_index:
+                    if original_index in seen_original_indexes:
+                        raise ValueError(
+                            f"SimpleQA Verified csv row {reader.line_num} has "
+                            f"duplicate original_index {original_index} "
+                            f"(first seen at row "
+                            f"{seen_original_indexes[original_index]})"
+                        )
+                    seen_original_indexes[original_index] = reader.line_num
                 samples.append(sample)
 
+        if not samples:
+            raise ValueError("SimpleQA Verified csv is empty")
         return Dataset.from_list(samples)
 
 

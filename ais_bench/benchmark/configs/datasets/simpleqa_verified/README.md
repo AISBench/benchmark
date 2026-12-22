@@ -13,13 +13,13 @@ SimpleQA Verified 是 Google DeepMind 和 Google Research 基于 OpenAI SimpleQA
 
 ## 数据集部署
 
-- 从 Hugging Face 下载 [simpleqa_verified.csv](https://huggingface.co/datasets/google/simpleqa-verified/resolve/main/simpleqa_verified.csv)。
+- 从 Hugging Face 下载固定 revision `0dc97e0d28d8233463e005cdc4475cc2a13ba2dc` 的 [simpleqa_verified.csv](https://huggingface.co/datasets/google/simpleqa-verified/resolve/0dc97e0d28d8233463e005cdc4475cc2a13ba2dc/simpleqa_verified.csv)。
 - 建议部署在 `{tool_root_path}/ais_bench/datasets/simpleqa_verified/` 目录下，例如在 Linux 上执行：
 
   ```bash
   cd ais_bench/datasets
   mkdir -p simpleqa_verified && cd simpleqa_verified
-  wget https://huggingface.co/datasets/google/simpleqa-verified/resolve/main/simpleqa_verified.csv
+  wget https://huggingface.co/datasets/google/simpleqa-verified/resolve/0dc97e0d28d8233463e005cdc4475cc2a13ba2dc/simpleqa_verified.csv
   ```
 
 - 部署完成后目录结构如下：
@@ -29,7 +29,8 @@ SimpleQA Verified 是 Google DeepMind 和 Google Research 基于 OpenAI SimpleQA
   └── simpleqa_verified.csv
   ```
 
-- 数据文件包含 1,000 条样本，字段为 `original_index`、`problem`、`answer`、`topic`、`answer_type`、`multi_step`、`requires_reasoning` 和 `urls`。
+- 数据文件包含 1,000 条样本，字段为 `original_index`、`problem`、`answer`、`topic`、`answer_type`、`multi_step`、`requires_reasoning` 和 `urls`。本文验证文件的 SHA256 为 `b5db21155444763543fe31b67e7cf28ce2bb225742a5b889421c5f182e2f92f5`。
+- 加载器会校验 `problem`、`answer` 非空，并在 `original_index` 存在时检查重复，避免静默接受残缺或重复样本。
 
 ## 可用数据集任务
 

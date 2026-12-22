@@ -33,6 +33,11 @@ class TestParseGrade(unittest.TestCase):
         self.assertIsNone(parse_grade("I need a reference."))
         self.assertIsNone(parse_grade("I need an A."))
 
+    def test_negated_or_ambiguous_grade_text_is_not_a_grade(self):
+        self.assertIsNone(parse_grade("The answer is not correct."))
+        self.assertIsNone(parse_grade("The answer is A or B."))
+        self.assertIsNone(parse_grade("A: INCORRECT"))
+
     def test_conflicting_or_empty_grades(self):
         self.assertIsNone(parse_grade("A or B"))
         self.assertIsNone(parse_grade(""))
@@ -265,6 +270,66 @@ class TestSimpleQAVerifiedDataset(unittest.TestCase):
                 SimpleQAVerifiedDataset.load(csv_path)
             self.assertIn("row 2", str(ctx.exception))
             self.assertIn("answer", str(ctx.exception))
+
+    @patch(
+        "ais_bench.benchmark.datasets.simpleqa_verified.get_data_path",
+        side_effect=lambda path: path,
+    )
+    def test_empty_csv(self, _mock_get_path):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            csv_path = os.path.join(tmp_dir, "empty.csv")
+            with open(csv_path, "w", encoding="utf-8", newline="") as f:
+                f.write("problem,answer\n")
+            with self.assertRaisesRegex(ValueError, "empty"):
+                SimpleQAVerifiedDataset.load(csv_path)
+
+    @patch(
+        "ais_bench.benchmark.datasets.simpleqa_verified.get_data_path",
+        side_effect=lambda path: path,
+    )
+    def test_duplicate_original_index(self, _mock_get_path):
+        fieldnames = [
+            "original_index",
+            "problem",
+            "answer",
+            "topic",
+            "answer_type",
+            "multi_step",
+            "requires_reasoning",
+            "urls",
+        ]
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            csv_path = os.path.join(tmp_dir, "duplicate.csv")
+            self._write_csv(
+                csv_path,
+                fieldnames,
+                [
+                    {
+                        "original_index": "5",
+                        "problem": "Q1",
+                        "answer": "A1",
+                        "topic": "",
+                        "answer_type": "",
+                        "multi_step": "",
+                        "requires_reasoning": "",
+                        "urls": "",
+                    },
+                    {
+                        "original_index": "5",
+                        "problem": "Q2",
+                        "answer": "A2",
+                        "topic": "",
+                        "answer_type": "",
+                        "multi_step": "",
+                        "requires_reasoning": "",
+                        "urls": "",
+                    },
+                ],
+            )
+            with self.assertRaises(ValueError) as ctx:
+                SimpleQAVerifiedDataset.load(csv_path)
+            self.assertIn("row 3", str(ctx.exception))
+            self.assertIn("duplicate original_index", str(ctx.exception))
 
 
 if __name__ == "__main__":
