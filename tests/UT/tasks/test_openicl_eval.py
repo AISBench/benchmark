@@ -427,6 +427,18 @@ class TestOpenICLEvalTask(unittest.TestCase):
         self.assertIn("1", result)
         self.assertEqual(result["type"], "GEN")
 
+    def test_format_details_only_exports_requested_extra_fields(self):
+        task = self._create_task()
+        detail = {
+            "pred": "A", "answer": "A", "correct": True, "id": "question", "prompt": "override", "tags": ["x", "y"]
+        }
+        args = (["A"], [], ["A"], [detail], None, [{"origin_prompt": "original", "prediction": "A"}])
+        default = task.format_details(*args)["0"]
+        self.assertNotIn("id", default)
+        extra = task.format_details(*args, extra_detail_fields=["id", "prompt", "tags", "missing"])["0"]
+        self.assertEqual(extra, dict(default, id="question", tags=["x", "y"]))
+        self.assertEqual(extra["prompt"], "original")
+
     @patch('ais_bench.benchmark.tasks.openicl_eval.AISLogger')
     def test_format_details_ppl(self, mock_logger_class):
         """测试format_details方法，PPL类型"""

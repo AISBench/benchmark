@@ -33,6 +33,6 @@ mmmu_pro_datasets = [
         "revision": "0d7426df4ccb3d8704a992fe6850abee7c262127",
         "reader_cfg": {"input_columns": ["content"], "output_column": "answer"},
         "infer_cfg": mmmu_pro_infer_cfg,
-        "eval_cfg": {"evaluator": {"type": MMMUProKVVEvaluator}},
+        "eval_cfg": {"evaluator": {"type": MMMUProKVVEvaluator}, "extra_detail_fields": ["id", "fallback"]},
     },
 ]

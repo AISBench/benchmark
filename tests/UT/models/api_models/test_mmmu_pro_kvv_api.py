@@ -19,14 +19,15 @@ DONE = "data: [DONE]"
 
 
 @asynccontextmanager
-async def response(*events, status=200, body=None):
+async def response(*events, status=200, body=None, raw_text=None):
     async def stream():
         for item in events:
             if isinstance(item, BaseException):
                 raise item
             yield (item + "\r\n\r\n").encode()
 
-    yield Mock(status=status, content=stream(), text=AsyncMock(return_value=json.dumps(body)))
+    text = json.dumps(body) if raw_text is None else raw_text
+    yield Mock(status=status, content=stream(), text=AsyncMock(return_value=text))
 
 
 class TestMMMUProKVVChat(unittest.IsolatedAsyncioTestCase):
@@ -63,11 +64,24 @@ class TestMMMUProKVVChat(unittest.IsolatedAsyncioTestCase):
         score = MMMUProKVVEvaluator().score([row["prediction"]], [ref], content=[row["content"]])
         self.assertEqual(score["kvv_accuracy"], 1.0)
 
+    async def test_clean_eof_without_finish_markers_preserves_answer(self):
+        out = await self.run_request(
+            response(event("Answer: B"), 'data: {"choices":[],"usage":{"completion_tokens":3}}'),
+            response(event("Answer: A"), DONE),
+        )
+        self.assertTrue(out.success)
+        self.assertEqual((out.content, out.output_tokens), ("Answer: B", 3))
+        self.session.post.assert_called_once()
+        self.delay.assert_not_awaited()
+        ref = {"id": "test", "options": ["red", "green"], "answer": "B"}
+        result = MMMUProKVVEvaluator().score([out.content], [ref], success=[out.success])
+        self.assertEqual((result["scored"], result["kvv_accuracy"]), (1, 1.0))
+
     async def test_malformed_frame_and_stream_error_are_retried(self):
         out = await self.run_request(
             response(event("(B)"), "data: {bad json"),
             response('data: {"error":{"message":"server error"}}', DONE),
-            response(event("(C)")),
+            response(event("(C)"), aiohttp.ClientPayloadError("truncated")),
             response("event: message\r\n" + event("D "), DONE),
         )
         self.assertTrue(out.success)
@@ -123,6 +137,36 @@ class TestMMMUProKVVChat(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(out.success)
         self.assertEqual(out.content, "")
         self.assertEqual(self.session.post.call_count, 2)
+
+    async def test_http_400_input_length_preserves_inspect_error_text(self):
+        message = "input length exceeds maximum"
+        body = {"error": {"message": message, "code": "bad_request"}}
+        simple_body = {"error": message}
+        for raw, expected, code in (
+            (message, message, "input_length"),
+            (json.dumps(body), f"Error code: 400 - {body}", "bad_request"),
+            (json.dumps(simple_body), f"Error code: 400 - {simple_body}", "input_length"),
+        ):
+            with self.subTest(raw=raw):
+                self.session.post.reset_mock()
+                self.delay.reset_mock()
+                self.output = RequestOutput(False)
+                out = await self.run_request(response(status=400, raw_text=raw), response(event("Answer: A"), DONE))
+                self.assertTrue(out.success)
+                self.assertEqual(out.content, expected)
+                meta = _KVVOutputHandler().get_prediction_result(out)["kvv_request"]
+                self.assertEqual((meta["http_status"], meta["error_code"]), (400, code))
+                self.session.post.assert_called_once()
+                self.delay.assert_not_awaited()
+
+    async def test_other_plain_http_errors_still_retry(self):
+        out = await self.run_request(
+            response(status=400, raw_text="bad request"),
+            response(status=403, raw_text="input length exceeds maximum"),
+            response(event("Answer: B"), DONE),
+        )
+        self.assertEqual(out.content, "Answer: B")
+        self.assertEqual(out.extra_details_data["kvv_request"]["retry_errors"], ["HTTP 400", "HTTP 403"])
 
     async def test_inspect_soft_errors_keep_the_message_and_status(self):
         for status, code in (

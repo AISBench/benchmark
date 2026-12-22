@@ -27,15 +27,15 @@ ais_bench --models vllm_api_mmmu_pro_kvv --datasets mmmu_pro_kvv_gen \
 
 ### 请求失败和重试
 
-[MMMU-Pro 专用客户端](../../../models/api_models/mmmu_pro_kvv_api.py)遇到断流、无效 JSON、流内错误或普通 HTTP 错误时，会等待后重新请求整题。每次尝试独立保存正文、推理和用量，只提交成功的一次。收到 `[DONE]` 或 `finish_reason` 可正常结束。两者都没有就结束的流会重试。每题默认最多发送 4 次（含首次），`--retry 0` 或 `--retry 1` 都只发送一次。重试耗尽后，该题写入失败文件并从计分分母中剔除。超时沿用 AISBench 的设置。
+[MMMU-Pro 专用客户端](../../../models/api_models/mmmu_pro_kvv_api.py)遇到断流、无效 JSON、流内错误或普通 HTTP 错误时，会等待后重新请求整题。每次尝试独立保存正文、推理和用量，只提交成功的一次。如果流正常读完，即使没有 `finish_reason` 和 `[DONE]`，也会保留已收到的正文和用量。每题默认最多发送 4 次（含首次），`--retry 0` 或 `--retry 1` 都只发送一次。重试耗尽后，该题写入失败文件并从计分分母中剔除。超时沿用 AISBench 的设置。
 
-与 KVV 使用的 Inspect AI 0.3.158 一样，HTTP 400、403、422 中标明上下文超长或内容过滤的特定错误会把错误消息交给评分器。无法解析时也会触发随机选择。请检查预测 JSONL 的 `kvv_request` 字段，其中 `attempts` 和 `http_status` 记录请求次数及最终状态码，`retry_errors` 记录先前失败的类型，`error_code` 标出作为正文计分的 API 错误。
+与 KVV 使用的 Inspect AI 0.3.158 一样，HTTP 400、403、422 中标明上下文超长或内容过滤的特定错误会把错误消息交给评分器。HTTP 400 的纯文本响应中若含有 `input length`，也会将原文交给评分器。无法解析时也会触发随机选择。请检查预测 JSONL 的 `kvv_request` 字段，其中 `attempts` 和 `http_status` 记录请求次数及最终状态码，`retry_errors` 记录先前失败的类型，`error_code` 标出作为正文计分的 API 错误。
 
 ### 评分
 
 评分器只解析最终正文，优先检查最后一次 `Answer:`。若其余匹配规则也无法确定选项，则与 KVV 一样从该题的有效选项随机抽取，重复评分可能有差异。`random_fallbacks` 记录随机抽取次数。`scored` 是参与评分的题数，`failed` 是未计分的失败请求数。比较全量结果前确认 `scored=1730` 且 `failed=0`。
 
-`accuracy` 是百分数。`kvv_accuracy` 和 `kvv_stderr` 分别为正确率和均值标准误，均按 0 到 1 的比例报告。完整精度见 `results/<模型简称>/mmmu_pro_kvv.json`。加 `--dump-eval-details` 可查看逐题结果。
+`accuracy` 是百分数。`kvv_accuracy` 和 `kvv_stderr` 分别为正确率和均值标准误，均按 0 到 1 的比例报告。完整精度见 `results/<模型简称>/mmmu_pro_kvv.json`。加 `--dump-eval-details` 后，`details` 中每条记录的 `id` 为原数据集题号，`fallback` 表示是否随机选取了答案。
 
 ## 原有 TSV 任务的数据集部署
 - 对该数据集的精度测评对齐OpenCompass的多模态测评工具VLMEvalkit，数据集格式为OpenCompass提供的tsv文件

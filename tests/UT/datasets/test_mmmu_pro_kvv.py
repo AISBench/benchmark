@@ -1,7 +1,10 @@
 import asyncio
 import base64
+import json
 import unittest
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from datasets import Dataset
@@ -17,6 +20,7 @@ from ais_bench.benchmark.datasets.mmmu_pro_kvv import (
 )
 from ais_bench.benchmark.models.output import RequestOutput
 from ais_bench.benchmark.registry import ICL_PROMPT_TEMPLATES
+from ais_bench.benchmark.tasks.openicl_eval import OpenICLEvalTask
 from ais_bench.benchmark.utils.config import build_model_from_cfg
 
 
@@ -101,6 +105,39 @@ class TestMMMUProKVVEvaluator(unittest.TestCase):
     def setUp(self):
         self.evaluator = MMMUProKVVEvaluator()
         self.ref = {"id": "demo", "answer": "B", "options": ["red", "green", "blue", "yellow"]}
+
+    @patch("ais_bench.benchmark.tasks.openicl_eval.build_dataset_from_cfg")
+    @patch("ais_bench.benchmark.datasets.mmmu_pro_kvv.random.choice", return_value="B")
+    def test_dump_eval_details_preserves_sample_ids_and_fallback(self, choose, build_dataset):
+        refs = [dict(self.ref, id=name) for name in ("direct", "missing", "guessed")]
+        build_dataset.return_value.test = Dataset.from_dict(
+            {"answer": refs, "subdivision": ["test"] * 3, "idx": [0, 1, 2]}
+        )
+        dataset = ConfigDict(mmmu_pro_datasets[0])
+        dataset.type = MMMUProKVVDataset.__name__
+        with TemporaryDirectory() as root:
+            cfg = ConfigDict(
+                models=[{"abbr": "offline"}],
+                datasets=[[dataset]],
+                work_dir=root,
+                cli_args={},
+                eval={"runner": {"task": {"dump_details": True}}},
+            )
+            path = Path(root, "predictions", "offline", "mmmu_pro_kvv.jsonl")
+            path.parent.mkdir(parents=True)
+            with path.open("w", encoding="utf-8") as stream:
+                for i, text in [(2, "unknown"), (0, "Answer: B")]:
+                    row = {"id": i, "success": True, "origin_prompt": "question", "prediction": text, "content": text}
+                    stream.write(json.dumps(row) + "\n")
+            OpenICLEvalTask(cfg).run(None)
+            result = json.loads(Path(root, "results", "offline", "mmmu_pro_kvv.json").read_text(encoding="utf-8"))
+        choose.assert_called_once()
+        self.assertEqual((result["scored"], result["failed"], result["random_fallbacks"]), (2, 1, 1))
+        details = result["details"]
+        for i, ref in enumerate(refs):
+            self.assertEqual(details[str(i)]["id"], ref["id"])
+            self.assertIs(details[str(i)]["fallback"], i == 2)
+        self.assertEqual(details["2"]["correct"], [True])
 
     def test_kvv_parser_order_and_ties(self):
         cases = [

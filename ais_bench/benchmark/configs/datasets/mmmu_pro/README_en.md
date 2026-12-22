@@ -27,15 +27,15 @@ For the Kimi API, set `thinking` and related fields according to [KVV's kimi mod
 
 ### Request failures and retries
 
-The [MMMU-Pro client](../../../models/api_models/mmmu_pro_kvv_api.py) backs off and retries the entire question after a broken stream, invalid JSON, an in-stream error or a regular HTTP error. Only the successful attempt contributes text, reasoning and token counts. A stream may end with either `[DONE]` or `finish_reason`. A stream ending without either marker triggers a retry. The default limit is four attempts including the initial request. Both `--retry 0` and `--retry 1` send just one request. Exhausted requests go to the failure file and are excluded from scoring. AISBench timeout settings still apply.
+The [MMMU-Pro client](../../../models/api_models/mmmu_pro_kvv_api.py) backs off and retries the entire question after a broken stream, invalid JSON, an in-stream error or a regular HTTP error. Only the successful attempt contributes text, reasoning and token counts. If the stream ends cleanly, the client keeps the text and token counts even when both `finish_reason` and `[DONE]` are missing. The default limit is four attempts including the initial request. Both `--retry 0` and `--retry 1` send just one request. Exhausted requests go to the failure file and are excluded from scoring. AISBench timeout settings still apply.
 
-As in Inspect AI 0.3.158 used by KVV, certain context length and content filtering errors with HTTP 400, 403 or 422 pass the error message to the scorer. Unparseable messages can trigger random selection. Check `kvv_request` in the prediction JSONL. Its `attempts` and `http_status` fields record the attempt count and final status. `retry_errors` lists previous failure types and `error_code` identifies API errors scored as text.
+As in Inspect AI 0.3.158 used by KVV, certain context length and content filtering errors with HTTP 400, 403 or 422 pass the error message to the scorer. This includes plain-text HTTP 400 responses containing `input length`. Unparseable messages can trigger random selection. Check `kvv_request` in the prediction JSONL. Its `attempts` and `http_status` fields record the attempt count and final status. `retry_errors` lists previous failure types and `error_code` identifies API errors scored as text.
 
 ### Scoring
 
 The scorer reads the final message content and checks the last `Answer:` first. If all parsing rules fail, KVV picks a random option from that question's choices. Repeated scoring can vary. `random_fallbacks` counts these selections. `scored` counts graded examples and `failed` counts requests excluded from scoring. Check for `scored=1730` and `failed=0` before comparing full runs.
 
-`accuracy` is a percentage. `kvv_accuracy` and `kvv_stderr` report the fraction correct and its standard error on a 0 to 1 scale. See `results/<model-abbr>/mmmu_pro_kvv.json` for full precision. Add `--dump-eval-details` to inspect individual results.
+`accuracy` is a percentage. `kvv_accuracy` and `kvv_stderr` report the fraction correct and its standard error on a 0 to 1 scale. See `results/<model-abbr>/mmmu_pro_kvv.json` for full precision. With `--dump-eval-details`, each entry in `details` includes the original question `id` and a boolean `fallback` indicating whether the scorer picked an option at random.
 
 ## Deploy data for the original TSV tasks
 - The accuracy evaluation of this dataset was aligned with OpenCompass's multimodal evaluation tool VLMEvalkit, and the dataset format was the tsv file provided by OpenCompass

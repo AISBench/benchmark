@@ -40,22 +40,26 @@ def _first_choice(data, field):
 async def _http_error(response, output, meta):
     """Handle the soft errors from Inspect's OpenAI-compatible provider."""
     if response.status in (400, 403, 422):
+        # Inspect matches "input length" against the OpenAI SDK's exception text.
+        content = (await response.text()).strip()
         try:
-            body = json.loads(await response.text())
-        except ValueError:
+            body = json.loads(content)
+        except json.JSONDecodeError:
             body = {}
+        else:
+            content = f"Error code: {response.status} - {body}"
         error = body.get("error", body) if isinstance(body, dict) else {}
-        if isinstance(error, dict):
-            code = error.get("code")
-            message = error.get("message")
-            if response.status == 400 and "input length" in str(body):
-                output.content = f"Error code: 400 - {body}"
-                meta["error_code"] = code or "input_length"
-                return
-            if code in _SOFT_ERRORS and isinstance(message, str):
-                output.content = message
-                meta["error_code"] = code
-                return
+        if not isinstance(error, dict):
+            error = {}
+        code = error.get("code")
+        if response.status == 400 and "input length" in content:
+            output.content = content
+            meta["error_code"] = code or "input_length"
+            return
+        if code in _SOFT_ERRORS and isinstance(error.get("message"), str):
+            output.content = error["message"]
+            meta["error_code"] = code
+            return
     raise ValueError(f"HTTP {response.status}")
 
 
@@ -64,7 +68,7 @@ class MMMUProKVVChat(VLLMCustomAPIChat):
     """Retry a logical sample without mixing tokens from different attempts."""
 
     async def _read_stream(self, response, output):
-        finished = False
+        # KVV accepts a clean EOF without finish markers. Read errors propagate to generate().
         async for event in self.iter_lines(response.content):
             lines = event.splitlines()
             if any(line.startswith(b"event:") and line[6:].strip() == b"error" for line in lines):
@@ -82,10 +86,6 @@ class MMMUProKVVChat(VLLMCustomAPIChat):
             await output.record_time_point()
             await self.parse_stream_response(data, output)
             self._accumulate_response_anomaly_payload(data, output)
-            if data.get("choices") and data["choices"][0].get("finish_reason"):
-                finished = True
-        if not finished:
-            raise ValueError("Stream ended before finish_reason or [DONE]")
 
     async def _request(self, client, body, output, meta):
         await output.record_time_point()
