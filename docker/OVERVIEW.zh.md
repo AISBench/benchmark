@@ -162,13 +162,15 @@ docker pull ${AGENTX_IMAGE}
 # 零安装 dry-run：只生成脱敏执行计划，不访问推理服务、不下载 Trace
 docker run --rm --network host -v /mnt/weight:/mnt/weight ${AGENTX_IMAGE} \
   ais_bench --mode agentx --url http://127.0.0.1:8000 \
-  --model-name qwen3.8 --path /mnt/weight/Qwen3.8-27B-w8a8 --batch-size 1 --dry-run
+  --model-name qwen3.8 --path /mnt/weight/Qwen3.8-27B-w8a8 --batch-size 1 \
+  --agentx-dataset-variant 256k --dry-run
 
 # 正式运行：挂载输出目录；每个并发点使用全新输出目录
 docker run --rm --network host -v /mnt/weight:/mnt/weight \
   -v "$PWD"/outputs:/benchmark/outputs ${AGENTX_IMAGE} \
   ais_bench --mode agentx --url http://127.0.0.1:8000 \
-  --model-name qwen3.8 --path /mnt/weight/Qwen3.8-27B-w8a8 --batch-size 8
+  --model-name qwen3.8 --path /mnt/weight/Qwen3.8-27B-w8a8 --batch-size 8 \
+  --agentx-dataset-variant 256k
 ```
 
 `docker/agentx/build_agentx.sh` 发布时 `--push 1`、`--multi-arch 1` 和 `--upload 1` 的含义与普通镜像一致，GHCR manifest 和 OBS 离线包名称均在 `py_version` 后带 `-agentx`。离线包示例为 `ais_bench_benchmark_image_${TAG}-ubuntu24.04-py312-agentx-${arch}.tar.gz`。

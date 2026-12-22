@@ -59,7 +59,17 @@ To complete the agentic inference performance benchmarking capability of AISBenc
    Refer to the "Quick Start → Run an existing image" section of the [Image Overview](https://github.com/AISBench/benchmark/blob/master/docker/OVERVIEW.en.md) to start the AgentX container (the AgentX image includes both AISBench and the AgentX environment).
 2. Prepare the model service: an OpenAI-compatible Chat Completions endpoint. Adjust the model context window based on the test corpus; it must be at least 256K tokens. When deploying with `vllm`, set `--max-model-len` >= 262144, and it is recommended to explicitly enable `--enable-prefix-caching` and `--enable-prompt-tokens-details`.
 3. Prepare the tokenizer: the model weight directory must exist; it is passed to AgentX as `--tokenizer`.
-4. Prepare the corpus: if `--agentx-dataset-path` is not specified, AgentX downloads the public corpus automatically; in offline environments, pass the directory containing the local `traces.jsonl`.
+4. Prepare the corpus: if `--agentx-dataset-path` is not specified, AgentX downloads the public corpus automatically; in offline environments, pass the directory containing the local `traces.jsonl`. The official corpora are hosted on Hugging Face; obtain `traces.jsonl` from:
+   - `full` (full context): [semianalysisai/cc-traces-weka-062126](https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126) (pinned revision `23f152f6f0f9399a85901b89a6458def0ef16729`)
+   - `256k` (256K capped): [semianalysisai/cc-traces-weka-062126-256k](https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126-256k) (pinned revision `8fecd2fc56694469f758f0afbbb6335ad3043740`)
+
+   For example, download the `256k` corpus to a local directory (the directory root must contain `traces.jsonl`) and pass it via `--agentx-dataset-path`:
+   ```bash
+   hf download semianalysisai/cc-traces-weka-062126-256k \
+     --repo-type dataset \
+     --revision 8fecd2fc56694469f758f0afbbb6335ad3043740 \
+     --local-dir /mnt/data/cc-traces-weka-062126-256K
+   ```
 
 ### 2.2 Launching via CLI
 
@@ -101,6 +111,7 @@ ais_bench --mode agentx \
 ```
 
 - The example above uses the official public corpus (downloaded by AgentX). For offline or custom corpora, append `--agentx-dataset-path`; in that case the comparison scope of valid results is `internal_only`.
+- Multiple concurrency levels wait 5 seconds by default between levels; adjust it with `--cooldown` (`--cooldown 0` disables the wait). A single level has no between-level wait.
 
 #### 2.2.3 Advanced configuration
 
@@ -116,12 +127,11 @@ ais_bench --mode agentx \
   --agentx-dataset-path /mnt/data/cc-traces-weka-062126-256K \
   --agentx-env HF_HUB_OFFLINE=1 --agentx-env NO_PROXY='*' \
   --agentx-env AGENTX_PROCESS_TIMEOUT=7200 \
-  --cooldown 10 \
   --work-dir ./agentx_bench
 ```
 
 - `--agentx-env` can be repeated in `KEY=VALUE` format and only affects the AgentX subprocess.
-- `--cooldown` controls the wait between levels: 5 seconds by default for multiple levels, while for a single level it waits only when explicitly specified.
+- `--cooldown` controls the wait between levels: multiple levels wait 5 seconds by default, and `--cooldown 0` disables the wait; a single level has no between-level wait.
 - The local corpus specified by `--agentx-dataset-path` has its `traces.jsonl` sha256 checked against the officially registered value in non-smoke mode; a mismatch fails immediately. Smoke runs continue and record the mismatch.
 
 **Appending raw AgentX arguments**

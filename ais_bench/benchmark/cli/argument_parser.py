@@ -161,8 +161,8 @@ class ArgumentParser():
         parser.add_argument(
             '--cooldown',
             help='Seconds to wait between consecutive benchmark tasks. '
-            f'Multi-sweep runs default to {SWEEP_COOLDOWN_SECONDS}; a single run '
-            'waits only when this option is passed explicitly. Set 0 to disable.',
+            f'Multiple concurrency levels default to {SWEEP_COOLDOWN_SECONDS}; '
+            'set 0 to disable. A single concurrency level has no between-level wait.',
             type=validate_cooldown,
             default=None
         )

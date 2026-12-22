@@ -162,3 +162,50 @@ ais_bench --models vllm_api_general_stream --datasets synthetic_gen --mode perf_
 > **说明**：`perf_viz` 将读取最近一次实验文件夹内的 `syntheticdataset.csv` 与 `syntheticdataset.json`，并根据 性能指标介绍 生成可视化结果。
 
 性能测评结果参考：[性能指标介绍](../results_intro/performance_metric.md#性能测评结果说明)
+
+## AgentX 性能评测场景
+
+AgentX 场景用于回放 AgentX Weka Trace 真实 Agent 负载，仅执行性能评测（生成执行计划 → 调用 AgentX Harness 执行 profiling → 解析并汇总结果），不涉及精度评估。完整说明见 [AgentX Weka Trace数据集性能测评](../../extended_benchmark/agentx/agentx.md)。
+
+### agentx 模式
+
+在 `agentx` 模式下，由 AISBench 校验参数并组装完整的 AgentX Harness 命令，支持多个并发档串行执行：
+```shell
+ais_bench --mode agentx \
+  --url http://127.0.0.1:8000 \
+  --model-name qwen3.8 \
+  --path /mnt/weight/Qwen3.8-27B-w8a8 \
+  --batch-size 1 4 \
+  --agentx-dataset-variant 256k \
+  --agentx-run-mode benchmark \
+  --agentx-duration 900
+```
+- 必需参数：`--url`、`--model-name`、`--path`、`--agentx-dataset-variant`；`--agentx-python` 指定独立安装 `agentx-harness` 的环境；
+- 生成目录结构示例（`<run_id>` 形如 `agentx_256k_batchsize_4`）：
+```bash
+outputs/agentx/
+├── configs/
+├── logs/
+│   └── <run_id>/
+│       ├── agentx_stdout.log
+│       ├── agentx_adapter.log
+│       └── agentx_summary.log
+└── performances/
+    └── <run_id>/
+        ├── agentx_raw/
+        ├── agentx_summary.json
+        ├── agentx_summary.csv
+        ├── execution_plan.redacted.json
+        └── manifest.json
+```
+
+### agentx_raw 模式
+
+在 `agentx_raw` 模式下，完整 AgentX 命令由 `--agentx-extra-arg` 描述（只需填写 `profile` 之后的选项，`agentx profile` 由 AISBench 自动拼接），AISBench 负责子进程执行与运行控制：
+```shell
+ais_bench --mode agentx_raw \
+  --work-dir ./agentx_raw_run \
+  --agentx-python /opt/venvs/agentx113/bin/python \
+  --agentx-extra-arg '{ --scenario agentx --url http://127.0.0.1:8000 --endpoint /v1/chat/completions --model qwen3.8 --concurrency 8 --public-dataset semianalysis_cc_traces_weka_062126_256k --benchmark-duration 900 }'
+```
+- `agentx_raw` 仅接受 `--agentx-python`、`--agentx-bin`、`--agentx-env`、`--agentx-extra-arg` 四个子进程参数，以及 `--work-dir`、`--reuse`、`--dry-run` 等运行控制参数。

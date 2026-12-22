@@ -8,6 +8,7 @@
         --model-name qwen3.8 \
         --path /mnt/weight/Qwen3.8-27B-w8a8 \
         --batch-size 8 \
+        --agentx-dataset-variant 256k \
         --agentx-python ~/miniconda3/envs/agentx113/bin/python
 
     # 2) 或者用配置模板
@@ -18,7 +19,8 @@
         -v /mnt/weight:/mnt/weight -v "$PWD"/outputs:/benchmark/outputs \
         ghcr.io/aisbench/aisbench_benchmark:<TAG>-ubuntu24.04-py312-agentx-x86_64 \
         ais_bench --mode agentx --url http://127.0.0.1:8000 \
-        --model-name qwen3.8 --path /mnt/weight/Qwen3.8-27B-w8a8 --batch-size 8
+        --model-name qwen3.8 --path /mnt/weight/Qwen3.8-27B-w8a8 --batch-size 8 \
+        --agentx-dataset-variant 256k
 
 命令行模式下常用的补充参数：
 

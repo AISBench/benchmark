@@ -162,3 +162,50 @@ ais_bench --models vllm_api_general_stream --datasets synthetic_gen --mode perf_
 > **Explanation**: `perf_viz` will read `syntheticdataset.csv` and `syntheticdataset.json` from the most recent experiment folder, and generate visualization results based on the introduction of performance metrics.
 
 For reference on performance evaluation results: [Explanation of Performance Evaluation Results](../results_intro/performance_metric.md#explanation-of-performance-evaluation-results)
+
+## AgentX Performance Evaluation Scenarios
+
+The AgentX scenario replays realistic AgentX Weka Trace agent workloads and performs performance evaluation only (generate the execution plan → invoke the AgentX Harness for profiling → parse and summarize results), without accuracy evaluation. For full details, see [AgentX Weka Trace Dataset Performance Benchmarking](../../extended_benchmark/agentx/agentx.md).
+
+### agentx Mode
+
+In `agentx` mode, AISBench validates the arguments and composes the complete AgentX Harness command, supporting multiple concurrency levels executed serially:
+```shell
+ais_bench --mode agentx \
+  --url http://127.0.0.1:8000 \
+  --model-name qwen3.8 \
+  --path /mnt/weight/Qwen3.8-27B-w8a8 \
+  --batch-size 1 4 \
+  --agentx-dataset-variant 256k \
+  --agentx-run-mode benchmark \
+  --agentx-duration 900
+```
+- Required arguments: `--url`, `--model-name`, `--path`, and `--agentx-dataset-variant`; `--agentx-python` specifies the separate environment with `agentx-harness` installed;
+- Example of the generated directory structure (`<run_id>` looks like `agentx_256k_batchsize_4`):
+```bash
+outputs/agentx/
+├── configs/
+├── logs/
+│   └── <run_id>/
+│       ├── agentx_stdout.log
+│       ├── agentx_adapter.log
+│       └── agentx_summary.log
+└── performances/
+    └── <run_id>/
+        ├── agentx_raw/
+        ├── agentx_summary.json
+        ├── agentx_summary.csv
+        ├── execution_plan.redacted.json
+        └── manifest.json
+```
+
+### agentx_raw Mode
+
+In `agentx_raw` mode, the complete AgentX command is described by `--agentx-extra-arg` (only the options after `profile` are needed; `agentx profile` is prepended by AISBench automatically), and AISBench handles subprocess execution and run control:
+```shell
+ais_bench --mode agentx_raw \
+  --work-dir ./agentx_raw_run \
+  --agentx-python /opt/venvs/agentx113/bin/python \
+  --agentx-extra-arg '{ --scenario agentx --url http://127.0.0.1:8000 --endpoint /v1/chat/completions --model qwen3.8 --concurrency 8 --public-dataset semianalysis_cc_traces_weka_062126_256k --benchmark-duration 900 }'
+```
+- `agentx_raw` accepts only the four subprocess arguments `--agentx-python`, `--agentx-bin`, `--agentx-env`, and `--agentx-extra-arg`, plus run-control arguments such as `--work-dir`, `--reuse`, and `--dry-run`.
