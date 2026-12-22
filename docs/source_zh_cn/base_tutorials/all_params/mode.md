@@ -178,7 +178,8 @@ ais_bench --mode agentx \
   --batch-size 1 4 \
   --agentx-dataset-variant 256k \
   --agentx-run-mode benchmark \
-  --agentx-duration 900
+  --agentx-duration 900 \
+  --agentx-python /opt/venvs/agentx113/bin/python
 ```
 - 必需参数：`--url`、`--model-name`、`--path`、`--agentx-dataset-variant`；`--agentx-python` 指定独立安装 `agentx-harness` 的环境；
 - 生成目录结构示例（`<run_id>` 形如 `agentx_256k_batchsize_4`）：
