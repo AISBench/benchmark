@@ -107,12 +107,34 @@ class GPQASimpleEvalDataset(BaseDataset):
 
 
 @TEXT_POSTPROCESSORS.register_module()
-def GPQA_Simple_Eval_postprocess(text: str) -> str:
-    """Extract the last GPQA choice, including optional dollar delimiters."""
-    ANSWER_PATTERN = r'(?i)ANSWER\s*:\s*\$?([A-D])\$?'
-    matches = re.findall(ANSWER_PATTERN, text)
-    
-    if matches:
-        # 返回最后一个匹配项，通常是最终确定的答案
-        return matches[-1]
+def GPQA_Simple_Eval_postprocess(text: str) -> str | None:
+    """Extract the last GPQA choice from a CoT reply.
+
+    Prefer the last explicit ``Answer: X`` / ``Answer: $X$`` marker. When the
+    model never emits that marker but states the pick on its own line before the
+    explanation (e.g. ``**D**``, ``# B``, ``C``), fall back to that standalone
+    option letter. A line qualifies only if, after peeling common markdown /
+    punctuation wrappers, it reduces to exactly one letter in A-D, so inline
+    scattered letters in prose and multi-select or conflicting picks are not
+    guessed.
+    """
+    # 1) Prefer the last explicit "Answer: X" / "Answer: $X$" marker.
+    answer_matches = re.findall(r'(?i)answer\s*:\s*\$?([A-D])\$?', text)
+    if answer_matches:
+        return answer_matches[-1].upper()
+    # 2) Fallback: a single option letter occupying its own line, allowing
+    #    common markdown wrappers (**D**, # B, (C), "D.). A line qualifies only
+    #    if, after peeling wrappers, it reduces to exactly one letter in A-D.
+    #    Collect every such line; if the picks disagree the reply is ambiguous
+    #    (multi-select / conflicting) and we do not guess.
+    picks: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        core = re.sub(r'^[#*\-+>\s("\'`]+|[\s."\')`]+$', '', stripped).strip('*')
+        if len(core) == 1 and core.upper() in 'ABCD':
+            picks.append(core.upper())
+    if picks and len(set(picks)) == 1:
+        return picks[-1]
     return None
