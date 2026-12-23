@@ -71,7 +71,13 @@ mmmu_pro
     └── test-00003-of-00004.parquet
 ```
 
-每种设置优先读取对应的 Parquet 子目录，提取的图片缓存在该子目录下的 `images/` 中。若子目录存在但缺少分片，需补全后重试。若子目录不存在，则读取数据集根目录下对应的旧版 OpenCompass 文件（`MMMU_Pro_10c.tsv` 或 `MMMU_Pro_V.tsv`）。也可以将 `path` 直接指向 TSV 文件以指定使用旧版数据。
+每种设置优先读取对应的 Parquet 子目录。分片缺失或为空时会停止评测。若子目录不存在，则读取数据集根目录下对应的旧版 OpenCompass 文件（`MMMU_Pro_10c.tsv` 或 `MMMU_Pro_V.tsv`）。将 `path` 直接指向 TSV 文件可明确指定旧版数据。多行 TSV 记录可以通过 `index` 引用同一张图片。
+
+**Parquet 图片缓存。** 提取的图片按内容哈希缓存在对应子目录的 `images/` 中，文件后缀与内嵌图片的实际格式（JPEG、PNG、WebP、GIF 或 BMP）一致。兼容 JPEG 的 MPO 图片使用 `.jpg` 后缀并保留原始字节。如果数据集以只读方式挂载，在任务配置中导入数据集后添加以下代码，指定可写的绝对路径。该设置仅用于 `options10` 和 `vision` 四个任务读取 Parquet 的场景。
+
+```python
+datasets[0]['image_cache_dir'] = '/path/to/writable/mmmu_pro_images'
+```
 
 **分数复现。** 相比旧版 TSV，官方快照修正了部分答案、题干和选项。例如 `validation_Design_15` 和 `validation_Art_Theory_4` 的答案分别为 D 和 H。切换版本后，请在新的输出目录重新推理，并随结果记录版本号和所用分片的 SHA-256。两种设置都已下载时，在 Bash 中执行以下命令。
 

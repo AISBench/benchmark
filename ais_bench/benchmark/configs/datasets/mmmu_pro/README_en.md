@@ -71,7 +71,13 @@ mmmu_pro
     └── test-00003-of-00004.parquet
 ```
 
-For each setting, the loader prefers its Parquet subdirectory and caches extracted images under `images/` there. If that subdirectory exists but shards are missing, complete the download before retrying. If it is absent, the loader reads the corresponding legacy OpenCompass file (`MMMU_Pro_10c.tsv` or `MMMU_Pro_V.tsv`) in the root of the dataset. Set `path` directly to the TSV file to explicitly use it.
+Each task prefers its Parquet subdirectory. Missing or empty shards stop evaluation. If the subdirectory is absent, the loader reads the corresponding legacy OpenCompass file (`MMMU_Pro_10c.tsv` or `MMMU_Pro_V.tsv`) from the dataset root. Set `path` directly to the TSV file to select the legacy data explicitly. Multiple TSV rows can reference the same image by its `index`.
+
+**Image cache for Parquet.** Extracted images are cached by content hash under `images/` in the corresponding subdirectory. The file extension follows the embedded image format (JPEG, PNG, WebP, GIF or BMP). JPEG-compatible MPO images retain their original bytes with a `.jpg` extension. For a read-only dataset, add the following line after the dataset import in your task config, using a writable absolute path. This setting applies only to the four `options10` and `vision` tasks when reading Parquet.
+
+```python
+datasets[0]['image_cache_dir'] = '/path/to/writable/mmmu_pro_images'
+```
 
 **Reproducing scores.** The official snapshot corrects labels, questions and choices relative to the legacy TSV. For example, the answers to `validation_Design_15` and `validation_Art_Theory_4` are D and H. When switching versions, rerun inference in a fresh output directory. Record the revision and the SHA-256 hashes of the shards used with your results. For both settings, run the following in Bash.
 

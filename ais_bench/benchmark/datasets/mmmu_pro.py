@@ -4,11 +4,13 @@ import json
 import os
 import string
 from collections import defaultdict
+from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import pandas as pd
 from datasets import Dataset
+from PIL import Image, UnidentifiedImageError
 
 from ais_bench.benchmark.openicl import BaseEvaluator
 from ais_bench.benchmark.registry import LOAD_DATASET
@@ -21,6 +23,11 @@ from .base import BaseDataset
 logger = AISLogger()
 IMAGE_MAP_LEN = 64
 ANSWER_STR_LEN = 7
+# The official vision sample validation_Accounting_29 is a JPEG-compatible MPO.
+# Keep all bytes and expose its primary JPEG to clients that infer MIME from the suffix.
+IMAGE_SUFFIXES = {
+    'JPEG': '.jpg', 'MPO': '.jpg', 'PNG': '.png', 'WEBP': '.webp', 'GIF': '.gif', 'BMP': '.bmp',
+}
 
 
 def _image_path(image, cache):
@@ -28,7 +35,13 @@ def _image_path(image, cache):
     data = image.get('bytes') if image else None
     if not data:
         raise ValueError('MMMU-Pro requires embedded image bytes')
-    suffix = '.jpg' if data.startswith(b'\xff\xd8') else '.png'
+    try:
+        with Image.open(BytesIO(data)) as img:
+            suffix = IMAGE_SUFFIXES.get(img.format)
+            if suffix is None:
+                raise ValueError(f'Unsupported MMMU-Pro image format: {img.format}')
+    except UnidentifiedImageError as exc:
+        raise ValueError('Unrecognized MMMU-Pro image format') from exc
     path = cache / (hashlib.sha256(data).hexdigest() + suffix)
     if not path.exists():
         tmp = NamedTemporaryFile(dir=cache, delete=False)
@@ -41,53 +54,60 @@ def _image_path(image, cache):
     return str(path)
 
 
-def _parquet_samples(directory, vision):
-    """Adapt the official embedded-image records to the existing prompt builders."""
+def _parquet_rows(shard):
     import pyarrow.parquet as pq
 
+    with pq.ParquetFile(shard) as parquet:
+        if parquet.metadata.num_rows == 0:
+            raise ValueError(f'Empty MMMU-Pro test shard: {shard}')
+        for batch in parquet.iter_batches(batch_size=32):
+            yield from batch.to_pylist()
+
+
+def _parquet_samples(directory, vision, image_cache_dir):
+    """Adapt the official embedded-image records to the existing prompt builders."""
     shards = sorted(directory.glob('test-*.parquet'))
     count = len(shards)
     expected = [f'test-{i:05d}-of-{count:05d}.parquet' for i in range(count)]
     if not shards or [p.name for p in shards] != expected:
         raise ValueError(f'Incomplete MMMU-Pro test shards in {directory}')
-    cache = directory / 'images'
-    cache.mkdir(exist_ok=True)
+    cache = Path(image_cache_dir).expanduser().absolute() if image_cache_dir else directory / 'images'
+    cache.mkdir(parents=True, exist_ok=True)
     seen = set()
     for shard in shards:
         logger.info(f'Loading MMMU-Pro from {shard}')
-        for batch in pq.ParquetFile(shard).iter_batches(batch_size=32):
-            for row in batch.to_pylist():
-                sample_id = row['id']
-                if sample_id in seen:
-                    raise ValueError(f'Duplicate MMMU-Pro id: {sample_id}')
-                seen.add(sample_id)
-                options = ast.literal_eval(row['options'])
-                if (not isinstance(options, list) or not 2 <= len(options) <= 12
-                        or not all(isinstance(opt, str) for opt in options)):
-                    raise ValueError(f'Invalid MMMU-Pro options for {sample_id}')
-                choices = dict(zip(string.ascii_uppercase, options))
-                if row['answer'] not in choices:
-                    raise ValueError(f'Invalid MMMU-Pro answer for {sample_id}')
-                line = dict(choices, question=row.get('question'), answer=row['answer'],
-                            category=row['subject'], id=sample_id)
-                if vision:
-                    images = [row['image']]
-                else:
-                    images = [row.get(f'image_{i}') for i in range(1, 8)]
-                    while images and images[-1] is None:
-                        images.pop()
-                    if not images:
-                        raise ValueError(f'Missing MMMU-Pro images for {sample_id}')
-                yield line, [_image_path(image, cache) for image in images]
+        for row in _parquet_rows(shard):
+            sample_id = row['id']
+            if sample_id in seen:
+                raise ValueError(f'Duplicate MMMU-Pro id: {sample_id}')
+            seen.add(sample_id)
+            options = ast.literal_eval(row['options'])
+            if (not isinstance(options, list) or not 2 <= len(options) <= 12
+                    or not all(isinstance(opt, str) for opt in options)):
+                raise ValueError(f'Invalid MMMU-Pro options for {sample_id}')
+            choices = dict(zip(string.ascii_uppercase, options))
+            if row['answer'] not in choices:
+                raise ValueError(f'Invalid MMMU-Pro answer for {sample_id}')
+            line = dict(choices, question=row.get('question'), answer=row['answer'],
+                        category=row['subject'], id=sample_id)
+            if vision:
+                images = [row['image']]
+            else:
+                images = [row.get(f'image_{i}') for i in range(1, 8)]
+                while images and images[-1] is None:
+                    images.pop()
+                if not images:
+                    raise ValueError(f'Missing MMMU-Pro images for {sample_id}')
+            yield line, [_image_path(image, cache) for image in images]
 
 
-def _samples(path, vision=False):
+def _samples(path, vision=False, image_cache_dir=None):
     """Prefer the requested official split. Only fall back when its directory is absent."""
     path = Path(get_data_path(path))
     if path.is_dir():
         directory = path / ('vision' if vision else 'standard (10 options)')
         if directory.exists():
-            yield from _parquet_samples(directory, vision)
+            yield from _parquet_samples(directory, vision, image_cache_dir)
             return
         path = path / ('MMMU_Pro_V.tsv' if vision else 'MMMU_Pro_10c.tsv')
 
@@ -95,14 +115,15 @@ def _samples(path, vision=False):
     logger.info(f'Loading legacy MMMU-Pro TSV from {path}')
     image_root = path.parent / ('MMMU_Pro_vision_images' if vision else 'MMMU_Pro_options10_images')
     try:
-        data = pd.read_csv(str(path), sep='\t')
+        # Short image values reference an index. Preserve leading zeros on both sides.
+        data = pd.read_csv(str(path), sep='\t', dtype={'index': str, 'image': str})
     except Exception as exc:
         if not vision and not path.exists():
             raise FileNotFoundError(path) from exc
         raise
     if 'image' in data:
         data = data[~pd.isna(data['image'])].copy()
-        image_map = dict(zip(data['index'], data['image'].astype(str)))
+        image_map = dict(zip(data['index'], data['image']))
         for key, image in image_map.items():
             if len(image) <= IMAGE_MAP_LEN and (vision or image in image_map):
                 image_map[key] = image_map[image]
@@ -119,9 +140,9 @@ def _samples(path, vision=False):
 class MMMUProOptions10Dataset(BaseDataset):
 
     @staticmethod
-    def load(path, is_cot=False):
+    def load(path, is_cot=False, image_cache_dir=None):
         dataset = []
-        for line, tgt_path in _samples(path):
+        for line, tgt_path in _samples(path, image_cache_dir=image_cache_dir):
             options = build_choices(line)
             options_prompt = 'Options:\n'
             for key, item in options.items():
@@ -164,9 +185,9 @@ class MMMUProOptions10Dataset(BaseDataset):
 class MMMUProVisionDataset(BaseDataset):
 
     @staticmethod
-    def load(path, is_cot=False):
+    def load(path, is_cot=False, image_cache_dir=None):
         dataset = []
-        for line, tgt_path in _samples(path, vision=True):
+        for line, tgt_path in _samples(path, vision=True, image_cache_dir=image_cache_dir):
             question = 'Answer the following multiple-choice question in the image. '
             if is_cot:
                 question += (
