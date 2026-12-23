@@ -14,7 +14,7 @@ Run either set of commands from the repository root. We recommend the ModelScope
 
 ```bash
 python -m pip install modelscope
-modelscope download --dataset AI-ModelScope/MMMU --local_dir ais_bench/datasets/mmmu
+modelscope download AI-ModelScope/MMMU --repo-type dataset --local-dir ais_bench/datasets/mmmu
 ```
 
 Alternatively, use Git LFS. If cloning leaves only pointer files, run the last command from the repository root to fetch the data.

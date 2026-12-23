@@ -14,7 +14,7 @@ MMMU是一个面向大学水平的跨学科图文推理评测集，从教学用�
 
 ```bash
 python -m pip install modelscope
-modelscope download --dataset AI-ModelScope/MMMU --local_dir ais_bench/datasets/mmmu
+modelscope download AI-ModelScope/MMMU --repo-type dataset --local-dir ais_bench/datasets/mmmu
 ```
 
 也可以使用 Git LFS 下载。若克隆后只得到指针文件，在仓库根目录执行最后一条命令拉取实际数据。
