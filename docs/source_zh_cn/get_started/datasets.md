@@ -74,7 +74,7 @@ AISBench Benchmark当前支持的数据集类型如下：
 | MathVision   | 多模态理解（图+文）          | [详细介绍](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/mathvision/README.md)   |
 | MME          | 多模态理解（图+文）          | [详细介绍](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/mme/README.md)          |
 | MMMU         | 多模态理解（图+文）          | [详细介绍](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/mmmu/README.md)         |
-| MMMU_Pro     | 多模态理解（图+文）          | [详细介绍](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/mmmu_pro/README.md)     |
+| MMMU_Pro     | 多模态理解（图+文），可选 `mmmu_pro_kvv_gen` 任务复现 Kimi Vendor Verifier 的标准版评测 | [详细介绍](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/mmmu_pro/README.md)     |
 | MMStar       | 多模态理解（图+文）          | [详细介绍](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/mmstar/README.md)       |
 | OCRBench_v2  | 多模态理解（图+文，OCR评估） | [详细介绍](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/ocrbench_v2/README.md)  |
 | Omnidocbench | 图片OCR（图+文）             | [详细介绍](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/omnidocbench/README.md) |
