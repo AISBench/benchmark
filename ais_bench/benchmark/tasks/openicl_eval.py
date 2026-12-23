@@ -335,7 +335,7 @@ class OpenICLEvalTask(BaseTask):
                     result['details'] = self.format_details(
                         pred_strs, model_pred_strs,
                         test_set[self.output_column], details, model_details,
-                        pred_dicts)
+                        pred_dicts, extra_detail_fields=self.eval_cfg.get('extra_detail_fields', ()))
                     result['type'] = result['details'].pop('type', None)
                     self.logger.debug(
                         "Formatted evaluation details for %d samples.",
@@ -397,7 +397,7 @@ class OpenICLEvalTask(BaseTask):
         return success_rate
 
     def format_details(self, predictions, model_pred_strs, references, details,
-                       model_details, pred_dicts):
+                       model_details, pred_dicts, extra_detail_fields=()):
         """This function is responsible for formatting prediction details.
 
         Args:
@@ -410,6 +410,8 @@ class OpenICLEvalTask(BaseTask):
                 prompts. Such as
                 `[{'origin_prompt': '根据文章回答问题。你的答案应该尽可能3》…………',
                 'prediction': ' 光荣和ω-force\n', 'gold': ['光荣和ω-force']}]`
+            extra_detail_fields (Iterable[str]): Additional evaluator fields
+                to include in each generated sample without replacing standard keys.
 
         Returns:
             list: The formatted prediction details.
@@ -462,6 +464,12 @@ class OpenICLEvalTask(BaseTask):
                 result['origin_prediction'] = pred_dicts[i]['prediction']
                 result['predictions'] = str(predictions[i])
                 result['references'] = str(references[i])
+            if not ppl_flag and details is not None:
+                for key in extra_detail_fields:
+                    if key in details[i] and key not in result:
+                        # BaseEvaluator groups each field by replica, even for a single run.
+                        value = details[i][key]
+                        result[key] = value[0] if isinstance(value, list) and len(value) == 1 else value
             results[str(i)] = result
         return results
 
