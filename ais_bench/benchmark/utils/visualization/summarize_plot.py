@@ -56,19 +56,21 @@ def is_non_streaming_scenario(
     prefill_latency_list: List[float],
 ) -> bool:
     """Check if it is a non-streaming scenario"""
-    return all(p == 0.0 for p in prefill_latency_list)
+    return all(p is None or p == 0.0 or np.isnan(p) for p in prefill_latency_list)
 
 
 def preprocess_data(
     start_times: np.ndarray,
     prefill_latencies: np.ndarray,
     end_times: np.ndarray,
+    terminal_timed: Optional[np.ndarray] = None,
 ) -> Tuple[Optional[np.ndarray], np.ndarray, np.ndarray, bool]:
     """
     Data preprocessing
     返回: (first_token_times, adjusted_starts, adjusted_ends, is_non_streaming)
     """
     # Check if it is a non-streaming scenario
+    prefill_latencies = np.asarray(prefill_latencies, dtype=float)
     is_non_streaming = is_non_streaming_scenario(prefill_latencies)
 
     # Calculate the first token time
@@ -78,7 +80,10 @@ def preprocess_data(
     # Because the end_time_list has errors due to the timing of the points, we need to use the value of first_token_time_list to correct it.
     # Only correct the end time in non-streaming scenarios
     if not is_non_streaming:
-        no_decode_indices = np.where(np.abs(end_times - first_token_times) < 0.001)[0]
+        close_to_first_token = np.abs(end_times - first_token_times) < 0.001
+        if terminal_timed is not None:
+            close_to_first_token &= ~terminal_timed
+        no_decode_indices = np.where(close_to_first_token)[0]
         if no_decode_indices.any():
             end_times[no_decode_indices] = first_token_times[no_decode_indices]
             logger.debug(
@@ -105,6 +110,7 @@ def generate_timeline_traces(
     adjusted_first_tokens: np.ndarray,
     multiturn_group_id_list: list,
     unit: str,
+    terminal_timed: Optional[np.ndarray] = None,
 ) -> List[go.Scattergl]:
     """Generate the trajectory of the request timeline chart"""
     n_requests = len(adjusted_starts)
@@ -128,6 +134,9 @@ def generate_timeline_traces(
         # Get the key time points of the current request
         start_t = adjusted_starts[orig_idx]
         first_token_t = adjusted_first_tokens[orig_idx]
+        if np.isnan(first_token_t):
+            # The request still contributes to the concurrency trace.
+            continue
         end_t = adjusted_ends[orig_idx]
         # Get y value based on the group_id of the current request
         group_id = multiturn_group_id_list[orig_idx]
@@ -159,9 +168,8 @@ def generate_timeline_traces(
         e2e = end_t - start_t
 
         red_content = f"<span style='color:red'>TTFT({unit}): {start_t:.2f}→{first_token_t:.2f}={ttft:.2f}</span><br>"
-        blue_content = (
-            f"<span style='color:blue'>Decode({unit}): {blue_content_data}</span><br>"
-        )
+        phase = "First text to response end" if terminal_timed is not None and terminal_timed[orig_idx] else "Decode"
+        blue_content = f"<span style='color:blue'>{phase}({unit}): {blue_content_data}</span><br>"
         e2e_content = f"E2E({unit}): {start_t:.2f}→{end_t:.2f}={e2e:.2f}"
         hover_text[arr_idx] = red_content + blue_content + e2e_content
 
@@ -354,6 +362,7 @@ def plot_sorted_request_timelines(
     multiturn_group_id_list: List[str],
     output_file: str = "timeline.html",
     unit: str = "s",
+    terminal_timed: Optional[List[bool]] = None,
 ) -> None:
     """Plot the request timeline and concurrency chart"""
     # ===== 1. Data validation and preprocessing =====
@@ -365,17 +374,20 @@ def plot_sorted_request_timelines(
 
     # Data preprocessing
     preprocess_start = time.perf_counter()
+    if terminal_timed is not None:
+        terminal_timed = np.asarray(terminal_timed, dtype=bool)
     adjusted_first_token_times, adjusted_starts, adjusted_ends, is_non_streaming = (
         preprocess_data(
             start_times,
             prefill_latencies,
-            end_times
+            end_times,
+            terminal_timed,
         )
     )
 
     if is_non_streaming:
         logger.warning(
-            "[Non-streaming scenario] The plot will only show the request concurrency chart!"
+            "No TTFT samples to plot. Showing request concurrency."
         )
 
     n_requests = len(start_times)
@@ -400,6 +412,7 @@ def plot_sorted_request_timelines(
             adjusted_first_token_times,
             multiturn_group_id_list,
             unit,
+            terminal_timed,
         )
 
     # ===== 3. Generate concurrency chart trajectory =====

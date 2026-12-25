@@ -356,6 +356,8 @@ class BasePerfMetricCalculator(ABC):
 
             self.logger.debug(f"Processing mapping key: {mapping_key} to {mapping_value}")
             for value in result[mapping_key]:
+                if mapping_key in ("ttft", "tpot") and value is None:
+                    continue
                 if isinstance(value, list):
                     ans[mapping_value].extend(value)
                 else:
@@ -367,6 +369,8 @@ class BasePerfMetricCalculator(ABC):
         if raw_input_tokens and raw_ttft:
             prefill_throughputs = []
             for inp, ttft in zip(raw_input_tokens, raw_ttft):
+                if ttft is None:
+                    continue
                 if isinstance(inp, list):
                     inp = sum(inp)
                 if ttft and ttft > 0:
@@ -416,6 +420,10 @@ class BasePerfMetricCalculator(ABC):
             # Add count information to all metrics
             for key in self.metrics:
                 self.metrics[key][stage_name]["N"] = self.success_count[stage_name]
+                if key in ("TTFT", "PrefillTokenThroughput"):
+                    self.metrics[key][stage_name]["N"] = min(
+                        self.success_count[stage_name], len(self.result[stage_name][key])
+                    )
                 self.logger.debug(f"Added count information N={self.success_count[stage_name]} for {key} in stage {stage_name}")
                 # TPOT and ITL are average decode latency per request, count requests with decode latency
                 if key == "TPOT" or key == "ITL":

@@ -19,10 +19,9 @@ from ais_bench.benchmark.calculators.base_perf_metric_calculator import (
     BasePerfMetricCalculator,
 )
 from ais_bench.benchmark.utils.logging.logger import AISLogger
-from ais_bench.benchmark.utils.perf_details import derive_request_metrics
+from ais_bench.benchmark.utils.perf_details import derive_request_metrics, request_token_counts
 from ais_bench.benchmark.utils.core.abbr import model_abbr_from_cfg
 from ais_bench.benchmark.utils.config import build_perf_metric_calculator_from_cfg, build_model_from_cfg
-from ais_bench.benchmark.utils.prompt import is_mm_prompt
 from ais_bench.benchmark.utils.results import dump_results_dict
 from ais_bench.benchmark.utils.visualization import plot_sorted_request_timelines
 from ais_bench.benchmark.openicl.icl_inferencer.output_handler.db_utils import init_db, load_all_numpy_from_db
@@ -129,7 +128,14 @@ class DefaultPerfSummarizer:
             model_cfg: Model configuration
             perf_datas: Raw performance data
         """
-        tokenizer = AISTokenizer(model_cfg.get("path"), model_cfg.get("trust_remote_code", False))
+        tokenizer = None
+
+        def count_tokens(text):
+            nonlocal tokenizer
+            if tokenizer is None:
+                tokenizer = AISTokenizer(model_cfg.get("path") or "", model_cfg.get("trust_remote_code", False))
+            return len(tokenizer.encode(text))
+
         conn = init_db(db_file_path)
         all_numpy_data = load_all_numpy_from_db(conn)
 
@@ -140,8 +146,6 @@ class DefaultPerfSummarizer:
                 pre_key: Previous key
                 detail_data: Detail data to process
             """
-            if not detail_data:
-                return
             if isinstance(detail_data, dict):
                 # __db_ref__ marks ndarray data
                 if "__db_ref__" in detail_data:
@@ -162,22 +166,15 @@ class DefaultPerfSummarizer:
             if time_points is None: # jsonl is saved but database not committed, mainly on process is killed unexpectedly
                 manager_list.append({"success": False})
                 continue
-            if perf_data.get("input_tokens") is not None and perf_data.get("input_tokens") > 0:
-                pass # Prefer service-returned "prompt_tokens".
-            elif is_mm_prompt(perf_data["input"]):
-                perf_data["input_tokens"] = 0  # multi-modal input does not support input_tokens
-            elif "input_tokens" not in perf_data or perf_data.get("input_tokens") is None:
-                perf_data["input_tokens"] = len(tokenizer.encode(perf_data["input"])) # input_tokens is not provided, calculate it
-
-            if "output_tokens" not in perf_data or perf_data.get("output_tokens") is None:
-                perf_data["output_tokens"] = len(tokenizer.encode(perf_data["prediction"]))
+            perf_data["input_tokens"], perf_data["output_tokens"] = request_token_counts(perf_data, count_tokens)
             perf_data.pop("input")
             perf_data.pop("prediction")
             perf_data.pop("db_name")
 
             perf_data["start_time"] = time_points[0]
-            perf_data["end_time"] = time_points[-1]
-            derived = derive_request_metrics(time_points, perf_data["output_tokens"])
+            stream_end = (perf_data.get("extra_perf_data") or {}).get("stream_end_time")
+            perf_data["end_time"] = stream_end if stream_end is not None else time_points[-1]
+            derived = derive_request_metrics(time_points, perf_data["output_tokens"], stream_end_time=stream_end)
             perf_data["latency"] = derived["latency"]
             # Non-streaming: TTFT/TPOT are meaningless — set to 0 so the
             # calculator removes them, and Prefill Token Throughput is skipped.
@@ -186,10 +183,10 @@ class DefaultPerfSummarizer:
                 perf_data["tpot"] = 0
             else:
                 perf_data["ttft"] = derived["ttft"]
-                perf_data["tpot"] = (
-                    derived["tpot"] if derived["tpot"] is not None else 0
-                )
-            perf_data["itl"] = derived["itl"] if len(time_points) > 2 else []
+                perf_data["tpot"] = derived["tpot"]
+                if stream_end is None and derived["tpot"] is None:
+                    perf_data["tpot"] = 0
+            perf_data["itl"] = derived["itl"] if derived["itl"].size else []
             perf_data["generate_tokens_speed"] = (
                 perf_data["output_tokens"] / perf_data["latency"]
             )
@@ -272,8 +269,10 @@ class DefaultPerfSummarizer:
 
         details_perf_datas = defaultdict(list)
 
-        # check tokenizer
-        load_tokenizer(tokenizer_path=model_cfg.get("path"), trust_remote_code=model_cfg.get("trust_remote_code", False))
+        # Surface a missing tokenizer before spawning workers only if a successful request needs it.
+        if any(None in request_token_counts(record) for records in db_perf_data_map.values()
+               for record in records if record["success"]):
+            load_tokenizer(tokenizer_path=model_cfg.get("path") or "", trust_remote_code=model_cfg.get("trust_remote_code", False))
 
         with multiprocessing.Manager() as manager:
             manager_list = manager.list()
@@ -433,10 +432,12 @@ class DefaultPerfSummarizer:
         Processes service models, calculates performance metrics, generates plots,
         and outputs results to screen and files.
         """
+        model_configs = {}
         for model_cfg in self.model_cfgs:
             if not model_cfg.get("attr") == "service":
                 continue
             model_abbr = model_abbr_from_cfg_used_in_summarizer(model_cfg)
+            model_configs[model_abbr] = model_cfg
             max_concurrency = model_cfg.get("batch_size", 1)
             calculators_per_model = {}
 
@@ -465,6 +466,8 @@ class DefaultPerfSummarizer:
                     model_abbr,
                     f"{dataset_abbr}_plot.html",
                 )
+                extras = details_perf_datas.get("extra_perf_data")
+                terminal_timed = [(extra or {}).get("stream_end_time") is not None for extra in extras] if extras else None
                 has_plot = plot_sorted_request_timelines(
                     np.array(details_perf_datas["start_time"]),
                     np.array(details_perf_datas["end_time"]),
@@ -475,6 +478,7 @@ class DefaultPerfSummarizer:
                     ),
                     output_file=plot_file_path,
                     unit="s",
+                    terminal_timed=terminal_timed,
                 )
                 if has_plot:
                     self.logger.info(
@@ -498,7 +502,7 @@ class DefaultPerfSummarizer:
         # 多组合并发批量压测：聚合各组合结果，产出 CSV 与 HTML 报告
         # （manifest 缺失或单组合时汇总器内部直接跳过，零开销）
         try:
-            aggregate_batch_perf(self.work_dir)
+            aggregate_batch_perf(self.work_dir, model_configs=model_configs)
         except (ImportError, OSError) as exc:
             self.logger.warning(f"Batch perf aggregation skipped: {exc}")
         except Exception as exc:  # 汇总失败不影响性能结果与退出码

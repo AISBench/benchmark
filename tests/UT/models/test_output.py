@@ -141,8 +141,10 @@ def test_clear_time_points():
     asyncio.run(output.record_time_point())
     assert len(output.time_points) == 2
 
+    output.extra_perf_data = {"stream_end_time": 0.7, "other": 1}
     asyncio.run(output.clear_time_points())
     assert len(output.time_points) == 0
+    assert output.extra_perf_data == {"other": 1}
 
 
 def test_request_output_get_metrics():
