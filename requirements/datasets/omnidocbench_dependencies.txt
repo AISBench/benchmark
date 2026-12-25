@@ -42,6 +42,7 @@ jupyterlab-widgets>=1.1.1
 kiwisolver>=1.4.7
 loguru>=0.7.2
 lxml>=4.9.1
+lynxteds>=0.3.0
 markdown-it-py>=3.0.0
 matplotlib>=3.7.5
 matplotlib-inline>=0.1.6
