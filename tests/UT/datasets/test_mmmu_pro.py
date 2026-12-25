@@ -1,10 +1,17 @@
+import base64
+import hashlib
 import json
 import unittest
+from importlib import import_module
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch, MagicMock
 
 import pandas as pd
 import numpy as np
 from datasets import Dataset
+from PIL import Image, features
 
 from ais_bench.benchmark.datasets.mmmu_pro import (
     cot_postproc,
@@ -405,6 +412,223 @@ class TestMMMUProVisionDatasetLoad(unittest.TestCase):
         mock_csv.return_value = self._make_df()
         ds = MMMUProVisionDataset.load("/fake/path.tsv", is_cot=False)
         self.assertIsInstance(ds, Dataset)
+
+
+class TestOfficialMMMUPro(unittest.TestCase):
+
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.standard = self.root / 'standard (10 options)'
+        self.standard.mkdir()
+        self.image = self._image()
+
+    @staticmethod
+    def _image(fmt='PNG', color='red'):
+        buf = BytesIO()
+        Image.new('RGB', (2, 2), color=color).save(buf, format=fmt)
+        return {'path': 'ignored.png', 'bytes': buf.getvalue()}
+
+    def _write(self, directory, rows, name='test-00000-of-00001.parquet'):
+        pd.DataFrame(rows).to_parquet(directory / name, index=False)
+
+    def _row(self, sample_id, count, answer):
+        return dict(id=sample_id, subject='Test', options=str([f'opt{i}' for i in range(count)]),
+                    answer=answer, question='See <image 1>', image_1=self.image)
+
+    def test_preserve_official_labels_and_variable_choices(self):
+        rows = [self._row('validation_Design_15', 10, 'D'),
+                self._row('validation_Art_Theory_4', 10, 'H'),
+                self._row('short', 4, 'C'), self._row('long', 12, 'L')]
+        self._write(self.standard, rows)
+        (self.root / 'MMMU_Pro_10c.tsv').write_text('obsolete', encoding='utf-8')
+        ds = MMMUProOptions10Dataset.load(str(self.root), is_cot=True)
+        self.assertEqual(list(ds['id']), [r['id'] for r in rows])
+        self.assertEqual(list(json.loads(ds[2]['answer'])[0]), list('ABCD'))
+        self.assertIn('L. opt11', ds[3]['content'])
+        scores = MMMUProCotEvaluator().score(['Answer: D', 'Answer: H', 'Answer: C', 'Answer: L'],
+                                            list(ds['answer']))
+        self.assertEqual(scores['Overall'], 100)
+        self.assertEqual(MMMUProEvaluator().score(['C', 'C'], list(ds['answer'])[:2])['Overall'], 0)
+
+    def test_all_configs_keep_k_and_l(self):
+        for setting in ('options10', 'vision'):
+            for suffix in ('gen', 'cot_gen'):
+                task = f'mmmu_pro_{setting}_{suffix}'
+                with self.subTest(task=task):
+                    module = import_module(f'ais_bench.benchmark.configs.datasets.mmmu_pro.{task}')
+                    cfg = module.mmmu_pro_datasets[0]
+                    self.assertEqual(cfg['path'], 'ais_bench/datasets/mmmu_pro')
+                    proc = cfg['eval_cfg']['pred_postprocessor']
+                    for letter in 'KL':
+                        self.assertEqual(proc['type'](f'Answer: {letter}', proc['options']), letter)
+
+    def test_vision_uses_embedded_image_only(self):
+        vision = self.root / 'vision'
+        vision.mkdir()
+        self._write(vision, [dict(id='v', subject='Art', image=self.image,
+                                  options="['left', 'right']", answer='B')])
+        sample = MMMUProVisionDataset.load(str(self.root))[0]
+        image = next((vision / 'images').glob('*.png'))
+        self.assertEqual(image.read_bytes(), self.image['bytes'])
+        self.assertIn(str(image), sample['content'])
+        self.assertNotIn('left', sample['content'])
+        self.assertEqual(json.loads(sample['answer']), [{'A': 'left', 'B': 'right'}, 'B', 'Art'])
+
+    def test_multi_image_order_and_missing_image(self):
+        row = self._row('x', 4, 'A')
+        second = self._image(color='blue')
+        row.update(question='<image 2> before <image 1>', image_2=second)
+        self._write(self.standard, [row])
+        content = MMMUProOptions10Dataset.load(str(self.root))[0]['content']
+        paths = {p.read_bytes(): str(p) for p in (self.standard / 'images').glob('*')}
+        self.assertLess(content.index(paths[second['bytes']]), content.index(paths[self.image['bytes']]))
+        row['image_1'] = None
+        self._write(self.standard, [row])
+        with self.assertRaisesRegex(ValueError, 'image'):
+            MMMUProOptions10Dataset.load(str(self.root))
+
+    def test_missing_shard_does_not_fall_back_to_tsv(self):
+        self._write(self.standard, [self._row('x', 4, 'A')], 'test-00001-of-00002.parquet')
+        (self.root / 'MMMU_Pro_10c.tsv').touch()
+        with self.assertRaisesRegex(ValueError, 'Incomplete'):
+            MMMUProOptions10Dataset.load(str(self.root))
+
+    def test_duplicate_id_and_invalid_answer(self):
+        row = self._row('x', 4, 'C')
+        self._write(self.standard, [row, row])
+        with self.assertRaisesRegex(ValueError, 'Duplicate'):
+            MMMUProOptions10Dataset.load(str(self.root))
+        self._write(self.standard, [self._row('x', 4, 'E')])
+        with self.assertRaisesRegex(ValueError, 'answer'):
+            MMMUProOptions10Dataset.load(str(self.root))
+
+    def test_shared_tsv_image_with_numeric_index(self):
+        encoded = base64.b64encode(self.image['bytes']).decode('ascii')
+        path = self.root / 'shared.tsv'
+        for loader in (MMMUProOptions10Dataset, MMMUProVisionDataset):
+            for key in ('0', '001'):
+                with self.subTest(loader=loader, key=key):
+                    rows = [dict(index=idx, question='Q', A='a', B='b', answer='B',
+                                 category='Test', image=data)
+                            for idx, data in [(key, encoded), ('2', key)]]
+                    pd.DataFrame(rows).to_csv(path, sep='\t', index=False)
+                    ds = loader.load(str(path))
+                    self.assertEqual(len(ds), 2)
+                    folder = 'options10' if loader == MMMUProOptions10Dataset else 'vision'
+                    cache = self.root / f'MMMU_Pro_{folder}_images'
+                    self.assertEqual((cache / f'{key}.jpg').read_bytes(), (cache / '2.jpg').read_bytes())
+                    (cache / '2.jpg').unlink()
+
+    def test_image_suffix_matches_bytes(self):
+        formats = [('JPEG', '.jpg'), ('PNG', '.png'), ('GIF', '.gif'), ('BMP', '.bmp')]
+        if features.check('webp'):
+            formats.append(('WEBP', '.webp'))
+        for fmt, suffix in formats:
+            with self.subTest(fmt=fmt):
+                row = self._row('x', 4, 'A')
+                row['image_1'] = self._image(fmt)
+                self._write(self.standard, [row])
+                sample = MMMUProOptions10Dataset.load(str(self.root))[0]
+                data = row['image_1']['bytes']
+                path = self.standard / 'images' / (hashlib.sha256(data).hexdigest() + suffix)
+                self.assertIn(str(path), sample['content'])
+                self.assertEqual(path.read_bytes(), data)
+
+    def test_rebuild_truncated_cache_and_reuse_intact_image(self):
+        self._write(self.standard, [self._row('x', 4, 'A')])
+        cache = self.root / 'shared'
+        data = self.image['bytes']
+        path = cache / (hashlib.sha256(data).hexdigest() + '.png')
+
+        def load_sample():
+            return MMMUProOptions10Dataset.load(str(self.root), image_cache_dir=str(cache))[0]
+
+        load_sample()
+        for damaged in (b'', data[:-1], data + b'x'):
+            with self.subTest(size=len(damaged)):
+                path.write_bytes(damaged)
+                self.assertIn(str(path), load_sample()['content'])
+                self.assertEqual(path.read_bytes(), data)
+        with patch('ais_bench.benchmark.datasets.mmmu_pro.NamedTemporaryFile') as tmp:
+            self.assertIn(str(path), load_sample()['content'])
+            tmp.assert_not_called()
+
+    def test_reject_directory_at_cached_image_path(self):
+        vision = self.root / 'vision'
+        vision.mkdir()
+        self._write(vision, [dict(id='v', subject='Art', image=self.image,
+                                  options="['left', 'right']", answer='B')])
+        path = vision / 'images' / (hashlib.sha256(self.image['bytes']).hexdigest() + '.png')
+        path.mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, 'regular file'):
+            MMMUProVisionDataset.load(str(self.root))
+        self.assertTrue(path.is_dir())
+
+    def test_vision_preserves_jpeg_compatible_mpo(self):
+        vision = self.root / 'vision'
+        vision.mkdir()
+        buf = BytesIO()
+        Image.new('RGB', (3, 3), 'red').save(
+            buf, format='MPO', save_all=True, append_images=[Image.new('RGB', (3, 3), 'blue')])
+        data = buf.getvalue()
+        self._write(vision, [dict(id='v', subject='Test', image={'bytes': data},
+                                  options="['a', 'b']", answer='B')])
+        sample = MMMUProVisionDataset.load(str(self.root))[0]
+        path = vision / 'images' / (hashlib.sha256(data).hexdigest() + '.jpg')
+        self.assertIn(str(path), sample['content'])
+        self.assertEqual(path.read_bytes(), data)
+        with Image.open(path) as image:
+            self.assertEqual(image.n_frames, 2)
+
+    def test_unrecognized_image_is_not_written_as_png(self):
+        row = self._row('x', 4, 'A')
+        row['image_1'] = {'bytes': b'not an image'}
+        self._write(self.standard, [row])
+        with self.assertRaisesRegex(ValueError, 'image'):
+            MMMUProOptions10Dataset.load(str(self.root))
+        self.assertFalse(list((self.standard / 'images').glob('*')))
+
+    def test_empty_shard_fails_even_when_all_files_exist(self):
+        row = self._row('x', 4, 'A')
+        self._write(self.standard, [row], 'test-00000-of-00002.parquet')
+        empty = 'test-00001-of-00002.parquet'
+        pd.DataFrame([row]).iloc[:0].to_parquet(self.standard / empty, index=False)
+        with self.assertRaisesRegex(ValueError, empty):
+            MMMUProOptions10Dataset.load(str(self.root))
+
+    def test_read_only_source_with_writable_image_cache(self):
+        vision = self.root / 'vision'
+        vision.mkdir()
+        self._write(self.standard, [self._row('x', 4, 'A')])
+        self._write(vision, [dict(id='v', subject='Art', image=self.image,
+                                  options="['a', 'b']", answer='B')])
+        cache = self.root / 'writable' / 'shared'
+        mkdir = Path.mkdir
+
+        def guard(path, *args, **kwargs):
+            if self.standard in path.parents or vision in path.parents:
+                raise PermissionError('read-only source')
+            return mkdir(path, *args, **kwargs)
+
+        with patch.object(Path, 'mkdir', guard):
+            for loader in (MMMUProOptions10Dataset, MMMUProVisionDataset):
+                ds = loader.load(str(self.root), image_cache_dir=str(cache))
+                self.assertIn(str(cache), ds[0]['content'])
+        self.assertEqual(len(list(cache.glob('*.png'))), 1)
+        self.assertFalse((vision / 'images').exists())
+        self.assertFalse((self.standard / 'images').exists())
+
+    def test_legacy_directory_and_explicit_tsv(self):
+        self.standard.rmdir()
+        path = self.root / 'MMMU_Pro_10c.tsv'
+        pd.DataFrame([dict(index=0, question='Q', A='left', B='right', answer='B',
+                           category='Test', image_path='legacy.png')]).to_csv(path, sep='\t', index=False)
+        legacy = MMMUProOptions10Dataset.load(str(self.root))[0]
+        self.assertEqual(json.loads(legacy['answer'])[1], 'B')
+        self.standard.mkdir()
+        self.assertEqual(MMMUProOptions10Dataset.load(str(path))[0], legacy)
 
 
 if __name__ == '__main__':

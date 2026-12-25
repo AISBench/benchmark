@@ -37,24 +37,58 @@ ais_bench --models vllm_api_mmmu_pro_kvv --datasets mmmu_pro_kvv_gen \
 
 `accuracy` 是百分数。`kvv_accuracy` 和 `kvv_stderr` 分别为正确率和均值标准误，均按 0 到 1 的比例报告。完整精度见 `results/<模型简称>/mmmu_pro_kvv.json`。加 `--dump-eval-details` 后，`details` 中每条记录的 `id` 为原数据集题号，`fallback` 表示是否随机选取了答案。
 
-## 原有 TSV 任务的数据集部署
-- 对该数据集的精度测评对齐OpenCompass的多模态测评工具VLMEvalkit，数据集格式为OpenCompass提供的tsv文件
-- 数据集下载：opencompass提供的链接🔗options10数据 [https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_10c.tsv](https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_10c.tsv)🔗 vision数据[https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_V.tsv](https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_V.tsv)。
-- 建议部署在`{工具根路径}/ais_bench/datasets`目录下（数据集任务中设置的默认路径），以linux上部署为例，具体执行步骤如下：
+## options10 和 vision 任务的数据集部署
+
+在下方固定快照中，四个任务使用的两种设置各有 1,730 道测试题。`options10` 任务使用 `standard (10 options)`，每题实际有 2 至 12 个选项，保留原始顺序和答案标签。`vision` 任务使用包含题干和选项的图片。
+
+在 AISBench 的 Python 环境中，从仓库根目录执行以下命令。固定版本可确保题干、图片和答案来自同一批数据。若只测一种设置，在 `allow_patterns` 中仅保留对应条目即可。
+
 ```bash
-# linux服务器内，处于工具根路径下
-cd ais_bench/datasets
-mkdir mmmu_pro
-cd mmmu_pro
-wget https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_10c.tsv
-wget https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_V.tsv
+python - <<'PY'
+from huggingface_hub import snapshot_download
+
+snapshot_download(
+    repo_id="MMMU/MMMU_Pro",
+    repo_type="dataset",
+    revision="0d7426df4ccb3d8704a992fe6850abee7c262127",
+    allow_patterns=["standard (10 options)/test-*.parquet", "vision/test-*.parquet"],
+    local_dir="ais_bench/datasets/mmmu_pro",
+)
+PY
 ```
-- 在`{工具根路径}/ais_bench/datasets`目录下执行`tree mmmu_pro/`查看目录结构，若目录结构如下所示，则说明数据集部署成功。
-    ```
-    mmmu_pro
-    ├── MMMU_Pro_10c.tsv
-    └── MMMU_Pro_V.tsv
-    ```
+
+四个任务默认使用 `ais_bench/datasets/mmmu_pro`。两种设置全部下载后，应包含以下分片。
+
+```text
+mmmu_pro
+├── standard (10 options)
+│   ├── test-00000-of-00002.parquet
+│   └── test-00001-of-00002.parquet
+└── vision
+    ├── test-00000-of-00004.parquet
+    ├── test-00001-of-00004.parquet
+    ├── test-00002-of-00004.parquet
+    └── test-00003-of-00004.parquet
+```
+
+每种设置优先读取对应的 Parquet 子目录。分片缺失或为空时会停止评测。若子目录不存在，则读取数据集根目录下对应的旧版 OpenCompass 文件（`MMMU_Pro_10c.tsv` 或 `MMMU_Pro_V.tsv`）。将 `path` 直接指向 TSV 文件可明确指定旧版数据。多行 TSV 记录可以通过 `index` 引用同一张图片。
+
+**Parquet 图片缓存。** 提取的图片按内容哈希缓存在对应子目录的 `images/` 中，文件后缀与内嵌图片的实际格式（JPEG、PNG、WebP、GIF 或 BMP）一致。兼容 JPEG 的 MPO 图片使用 `.jpg` 后缀并保留原始字节。
+
+加载时，若缓存文件大小与原图不符，加载器会从 Parquet 重建该图片。若缓存路径指向目录、符号链接等非普通文件，加载器会报错并保留原路径。
+
+如果数据集以只读方式挂载，在任务配置中导入数据集后添加以下代码，指定可写的绝对路径。该设置仅用于 `options10` 和 `vision` 四个任务读取 Parquet 的场景。
+
+```python
+datasets[0]['image_cache_dir'] = '/path/to/writable/mmmu_pro_images'
+```
+
+**分数复现。** 相比旧版 TSV，官方快照修正了部分答案、题干和选项。例如 `validation_Design_15` 和 `validation_Art_Theory_4` 的答案分别为 D 和 H。切换版本后，请在新的输出目录重新推理，并随结果记录版本号和所用分片的 SHA-256。两种设置都已下载时，在 Bash 中执行以下命令。
+
+```bash
+cd ais_bench/datasets/mmmu_pro
+sha256sum 'standard (10 options)'/test-*.parquet vision/test-*.parquet
+```
 
 ## 可用数据集任务
 #### 基本信息

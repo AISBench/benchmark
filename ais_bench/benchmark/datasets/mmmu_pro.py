@@ -1,11 +1,17 @@
+import ast
+import hashlib
 import json
 import os
+import stat
 import string
-import pandas as pd
-import numpy as np
 from collections import defaultdict
+from io import BytesIO
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
+import pandas as pd
 from datasets import Dataset
+from PIL import Image, UnidentifiedImageError
 
 from ais_bench.benchmark.openicl import BaseEvaluator
 from ais_bench.benchmark.registry import LOAD_DATASET
@@ -18,54 +24,137 @@ from .base import BaseDataset
 logger = AISLogger()
 IMAGE_MAP_LEN = 64
 ANSWER_STR_LEN = 7
+# The official vision sample validation_Accounting_29 is a JPEG-compatible MPO.
+# Keep all bytes and expose its primary JPEG to clients that infer MIME from the suffix.
+IMAGE_SUFFIXES = {
+    'JPEG': '.jpg', 'MPO': '.jpg', 'PNG': '.png', 'WEBP': '.webp', 'GIF': '.gif', 'BMP': '.bmp',
+}
+
+
+def _image_path(image, cache):
+    # Ignore paths embedded in the dataset. Derive the cache key from the original bytes.
+    data = image.get('bytes') if image else None
+    if not data:
+        raise ValueError('MMMU-Pro requires embedded image bytes')
+    try:
+        with Image.open(BytesIO(data)) as img:
+            suffix = IMAGE_SUFFIXES.get(img.format)
+            if suffix is None:
+                raise ValueError(f'Unsupported MMMU-Pro image format: {img.format}')
+    except UnidentifiedImageError as exc:
+        raise ValueError('Unrecognized MMMU-Pro image format') from exc
+    path = cache / (hashlib.sha256(data).hexdigest() + suffix)
+    try:
+        cached = path.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        if not stat.S_ISREG(cached.st_mode):
+            raise ValueError(f'MMMU-Pro image cache entry is not a regular file: {path}')
+        if cached.st_size == len(data):
+            return str(path)
+
+    # Publish missing or repaired images atomically for concurrent readers.
+    tmp = NamedTemporaryFile(dir=cache, delete=False)
+    try:
+        with tmp:
+            tmp.write(data)
+        os.replace(tmp.name, path)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+    return str(path)
+
+
+def _parquet_rows(shard):
+    import pyarrow.parquet as pq
+
+    with pq.ParquetFile(shard) as parquet:
+        if parquet.metadata.num_rows == 0:
+            raise ValueError(f'Empty MMMU-Pro test shard: {shard}')
+        for batch in parquet.iter_batches(batch_size=32):
+            yield from batch.to_pylist()
+
+
+def _parquet_samples(directory, vision, image_cache_dir):
+    """Adapt the official embedded-image records to the existing prompt builders."""
+    shards = sorted(directory.glob('test-*.parquet'))
+    count = len(shards)
+    expected = [f'test-{i:05d}-of-{count:05d}.parquet' for i in range(count)]
+    if not shards or [p.name for p in shards] != expected:
+        raise ValueError(f'Incomplete MMMU-Pro test shards in {directory}')
+    cache = Path(image_cache_dir).expanduser().absolute() if image_cache_dir else directory / 'images'
+    cache.mkdir(parents=True, exist_ok=True)
+    seen = set()
+    for shard in shards:
+        logger.info(f'Loading MMMU-Pro from {shard}')
+        for row in _parquet_rows(shard):
+            sample_id = row['id']
+            if sample_id in seen:
+                raise ValueError(f'Duplicate MMMU-Pro id: {sample_id}')
+            seen.add(sample_id)
+            options = ast.literal_eval(row['options'])
+            if (not isinstance(options, list) or not 2 <= len(options) <= 12
+                    or not all(isinstance(opt, str) for opt in options)):
+                raise ValueError(f'Invalid MMMU-Pro options for {sample_id}')
+            choices = dict(zip(string.ascii_uppercase, options))
+            if row['answer'] not in choices:
+                raise ValueError(f'Invalid MMMU-Pro answer for {sample_id}')
+            line = dict(choices, question=row.get('question'), answer=row['answer'],
+                        category=row['subject'], id=sample_id)
+            if vision:
+                images = [row['image']]
+            else:
+                images = [row.get(f'image_{i}') for i in range(1, 8)]
+                while images and images[-1] is None:
+                    images.pop()
+                if not images:
+                    raise ValueError(f'Missing MMMU-Pro images for {sample_id}')
+            yield line, [_image_path(image, cache) for image in images]
+
+
+def _samples(path, vision=False, image_cache_dir=None):
+    """Prefer the requested official split. Only fall back when its directory is absent."""
+    path = Path(get_data_path(path))
+    if path.is_dir():
+        directory = path / ('vision' if vision else 'standard (10 options)')
+        if directory.exists():
+            yield from _parquet_samples(directory, vision, image_cache_dir)
+            return
+        path = path / ('MMMU_Pro_V.tsv' if vision else 'MMMU_Pro_10c.tsv')
+
+    # Keep existing TSV deployments and explicit file paths usable.
+    logger.info(f'Loading legacy MMMU-Pro TSV from {path}')
+    image_root = path.parent / ('MMMU_Pro_vision_images' if vision else 'MMMU_Pro_options10_images')
+    try:
+        # Short image values reference an index. Preserve leading zeros on both sides.
+        data = pd.read_csv(str(path), sep='\t', dtype={'index': str, 'image': str})
+    except Exception as exc:
+        if not vision and not path.exists():
+            raise FileNotFoundError(path) from exc
+        raise
+    if 'image' in data:
+        data = data[~pd.isna(data['image'])].copy()
+        image_map = dict(zip(data['index'], data['image']))
+        for key, image in image_map.items():
+            if len(image) <= IMAGE_MAP_LEN and (vision or image in image_map):
+                image_map[key] = image_map[image]
+        images = [toliststr(image_map[k]) for k in data['index']]
+        data['image'] = [x[0] if len(x) == 1 else x for x in images]
+    if 'image_path' in data:
+        paths = [toliststr(x) for x in data['image_path']]
+        data['image_path'] = [x[0] if len(x) == 1 else x for x in paths]
+    for _, line in data.iterrows():
+        yield line, dump_image(line, str(image_root))
 
 
 @LOAD_DATASET.register_module()
 class MMMUProOptions10Dataset(BaseDataset):
 
     @staticmethod
-    def load(path, is_cot=False):
-        path = get_data_path(path)
-        image_root_path = os.path.join(os.path.dirname(path), "MMMU_Pro_options10_images")
-        logger.info(f"Convert base64 to image and save it in {image_root_path}")
-        skip_noimg = True
-        try:
-            data = pd.read_csv(path, sep='\t')
-        except:
-            raise FileNotFoundError
-        if skip_noimg and 'image' in data:
-            data = data[~pd.isna(data['image'])]
-        # The image field can store the base64 encoded image or another question index (for saving space)
-        if 'image' in data:
-            data['image'] = [str(x) for x in data['image']]
-            image_map = {x: y for x, y in zip(data['index'], data['image'])}
-            for k in image_map:
-                if len(image_map[k]) <= IMAGE_MAP_LEN:
-                    idx = image_map[k]
-                    if idx in image_map:
-                        image_map[k] = image_map[idx]
-
-            images = [toliststr(image_map[k]) for k in data['index']]
-            data['image'] = [x[0] if len(x) == 1 else x for x in images]
-        if 'image_path' in data:
-            paths = [toliststr(x) for x in data['image_path']]
-            data['image_path'] = [x[0] if len(x) == 1 else x for x in paths]
-
-        if np.all([isinstance(x, int) for x in data['index']]):
-            data['index'] = [int(x) for x in data['index']]
-
-        sheet_indices = list(range(0, len(data), 1))
-        data = data.iloc[sheet_indices]
+    def load(path, is_cot=False, image_cache_dir=None):
         dataset = []
-        for i in sheet_indices:
-            line = data.iloc[i]
-            tgt_path = dump_image(line, image_root_path)
-
-            options = {
-                cand: line[cand]
-                for cand in string.ascii_uppercase
-                if cand in line and not pd.isna(line[cand])
-            }
+        for line, tgt_path in _samples(path, image_cache_dir=image_cache_dir):
+            options = build_choices(line)
             options_prompt = 'Options:\n'
             for key, item in options.items():
                 options_prompt += f'{key}. {item}\n'
@@ -96,9 +185,10 @@ class MMMUProOptions10Dataset(BaseDataset):
             # split image text in order
             msgs = split_MMMU(msgs)
             content = get_content_str(msgs)
-            choices = build_choices(line)
-            dataset.append({"content": content, 
-                            "answer": json.dumps([choices, line['answer'], line['category']])})
+            sample = dict(content=content, answer=json.dumps([options, line['answer'], line['category']]))
+            if 'id' in line:
+                sample['id'] = line['id']
+            dataset.append(sample)
         return Dataset.from_list(dataset)
 
 
@@ -106,40 +196,9 @@ class MMMUProOptions10Dataset(BaseDataset):
 class MMMUProVisionDataset(BaseDataset):
 
     @staticmethod
-    def load(path, is_cot=False):
-        path = get_data_path(path)
-        image_root_path = os.path.join(os.path.dirname(path), "MMMU_Pro_vision_images")
-        logger.info(f"Convert base64 to image and save it in {image_root_path}")
-        skip_noimg = True
-        
-        data = pd.read_csv(path, sep='\t')
-        if skip_noimg and 'image' in data:
-            data = data[~pd.isna(data['image'])]
-        # The image field can store the base64 encoded image or another question index (for saving space)
-        if 'image' in data:
-            data['image'] = [str(x) for x in data['image']]
-            image_map = {x: y for x, y in zip(data['index'], data['image'])}
-            for k in image_map:
-                if len(image_map[k]) <= IMAGE_MAP_LEN:
-                    idx = image_map[k]
-                    image_map[k] = image_map[idx]
-
-            images = [toliststr(image_map[k]) for k in data['index']]
-            data['image'] = [x[0] if len(x) == 1 else x for x in images]
-        if 'image_path' in data:
-            paths = [toliststr(x) for x in data['image_path']]
-            data['image_path'] = [x[0] if len(x) == 1 else x for x in paths]
-
-        if np.all([isinstance(x, int) for x in data['index']]):
-            data['index'] = [int(x) for x in data['index']]
-
-        sheet_indices = list(range(0, len(data), 1))
-        data = data.iloc[sheet_indices]
+    def load(path, is_cot=False, image_cache_dir=None):
         dataset = []
-        for i in sheet_indices:
-            line = data.iloc[i]
-            tgt_path = dump_image(line, image_root_path)
-
+        for line, tgt_path in _samples(path, vision=True, image_cache_dir=image_cache_dir):
             question = 'Answer the following multiple-choice question in the image. '
             if is_cot:
                 question += (
@@ -159,8 +218,10 @@ class MMMUProVisionDataset(BaseDataset):
             msgs = split_MMMU(msgs)
             content = get_content_str(msgs)
             choices = build_choices(line)
-            dataset.append({"content": content, 
-                            "answer": json.dumps([choices, line['answer'], line['category']])})
+            sample = dict(content=content, answer=json.dumps([choices, line['answer'], line['category']]))
+            if 'id' in line:
+                sample['id'] = line['id']
+            dataset.append(sample)
         return Dataset.from_list(dataset)
 
 

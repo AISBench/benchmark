@@ -37,24 +37,58 @@ The scorer reads the final message content and checks the last `Answer:` first. 
 
 `accuracy` is a percentage. `kvv_accuracy` and `kvv_stderr` report the fraction correct and its standard error on a 0 to 1 scale. See `results/<model-abbr>/mmmu_pro_kvv.json` for full precision. With `--dump-eval-details`, each entry in `details` includes the original question `id` and a boolean `fallback` indicating whether the scorer picked an option at random.
 
-## Deploy data for the original TSV tasks
-- The accuracy evaluation of this dataset was aligned with OpenCompass's multimodal evaluation tool VLMEvalkit, and the dataset format was the tsv file provided by OpenCompass
-- Dataset download：opencompass provided link🔗options10 [https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_10c.tsv](https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_10c.tsv)🔗 vision [https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_V.tsv](https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_V.tsv)。
-- It is recommended to deploy the dataset in the directory `{tool_root_path}/ais_bench/datasets` (the default path set for dataset tasks). Taking deployment on a Linux server as an example, the specific execution steps are as follows:
+## Deploy data for the options10 and vision tasks
+
+The four standard and vision tasks use 1,730 questions per setting in the pinned snapshot below. The `options10` tasks use `standard (10 options)` with the original order and labels of the 2 to 12 choices per question. The `vision` tasks use images containing the question and choices.
+
+Run the following from the repository root in the AISBench Python environment. The revision is pinned so that questions, images and labels come from the same release. To download just one setting, keep only its entry in `allow_patterns`.
+
 ```bash
-# Within the Linux server, under the tool root path
-cd ais_bench/datasets
-mkdir mmmu_pro
-cd mmmu_pro
-wget https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_10c.tsv
-wget https://opencompass.openxlab.space/utils/VLMEval/MMMU_Pro_V.tsv
+python - <<'PY'
+from huggingface_hub import snapshot_download
+
+snapshot_download(
+    repo_id="MMMU/MMMU_Pro",
+    repo_type="dataset",
+    revision="0d7426df4ccb3d8704a992fe6850abee7c262127",
+    allow_patterns=["standard (10 options)/test-*.parquet", "vision/test-*.parquet"],
+    local_dir="ais_bench/datasets/mmmu_pro",
+)
+PY
 ```
-- Execute `tree mmmu_pro/` in the directory `{tool_root_path}/ais_bench/datasets` to check the directory structure. If the directory structure matches the one shown below, the dataset has been deployed successfully:
-    ```
-    mmmu_pro
-    ├── MMMU_Pro_10c.tsv
-    └── MMMU_Pro_V.tsv
-    ```
+
+The four tasks use `ais_bench/datasets/mmmu_pro` by default. With both settings installed, the expected shards are as follows.
+
+```text
+mmmu_pro
+├── standard (10 options)
+│   ├── test-00000-of-00002.parquet
+│   └── test-00001-of-00002.parquet
+└── vision
+    ├── test-00000-of-00004.parquet
+    ├── test-00001-of-00004.parquet
+    ├── test-00002-of-00004.parquet
+    └── test-00003-of-00004.parquet
+```
+
+Each task prefers its Parquet subdirectory. Missing or empty shards stop evaluation. If the subdirectory is absent, the loader reads the corresponding legacy OpenCompass file (`MMMU_Pro_10c.tsv` or `MMMU_Pro_V.tsv`) from the dataset root. Set `path` directly to the TSV file to select the legacy data explicitly. Multiple TSV rows can reference the same image by its `index`.
+
+**Image cache for Parquet.** Extracted images are cached by content hash under `images/` in the corresponding subdirectory. The file extension follows the embedded image format (JPEG, PNG, WebP, GIF or BMP). JPEG-compatible MPO images retain their original bytes with a `.jpg` extension.
+
+If a cached file differs in size from the original image, the loader rebuilds it from Parquet. If the cache entry is a directory, a symbolic link or another non-regular file, the loader raises an error and leaves the entry untouched.
+
+For a read-only dataset, add the following line after the dataset import in your task config, using a writable absolute path. This setting applies only to the four `options10` and `vision` tasks when reading Parquet.
+
+```python
+datasets[0]['image_cache_dir'] = '/path/to/writable/mmmu_pro_images'
+```
+
+**Reproducing scores.** The official snapshot corrects labels, questions and choices relative to the legacy TSV. For example, the answers to `validation_Design_15` and `validation_Art_Theory_4` are D and H. When switching versions, rerun inference in a fresh output directory. Record the revision and the SHA-256 hashes of the shards used with your results. For both settings, run the following in Bash.
+
+```bash
+cd ais_bench/datasets/mmmu_pro
+sha256sum 'standard (10 options)'/test-*.parquet vision/test-*.parquet
+```
 
 ## Available Dataset Tasks
 #### Basic Information

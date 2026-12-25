@@ -28,14 +28,14 @@ mmmu_pro_infer_cfg = dict(
 
 mmmu_pro_eval_cfg = dict(
     evaluator=dict(type=MMMUProEvaluator),
-    pred_postprocessor=dict(type=last_option_postprocess, options="ABCDEFGHIJ"),
+    pred_postprocessor=dict(type=last_option_postprocess, options="ABCDEFGHIJKL"),
 )
 
 mmmu_pro_datasets = [
     dict(
         abbr='mmmu_pro',
         type=MMMUProVisionDataset,
-        path='ais_bench/datasets/mmmu_pro/MMMU_Pro_V.tsv', # 数据集路径，使用相对路径时相对于源码根路径，支持绝对路径
+        path='ais_bench/datasets/mmmu_pro', # 数据集路径，使用相对路径时相对于源码根路径，支持绝对路径
         is_cot=False,
         reader_cfg=mmmu_pro_reader_cfg,
         infer_cfg=mmmu_pro_infer_cfg,
