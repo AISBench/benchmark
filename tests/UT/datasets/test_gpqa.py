@@ -75,6 +75,31 @@ class TestGPQA(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(GPQA_Simple_Eval_postprocess(text), "C")
 
+    def test_postprocess_standalone_choice(self):
+        cases = (
+            ("D", "D"),
+            ("**D**\n\nExplanation.", "D"),
+            ("# B\n\nExplanation.", "B"),
+            ("C\n\nExplanation.", "C"),
+            ("  \r\nExplanation.\r\n  **A**  \r\n", "A"),
+        )
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(GPQA_Simple_Eval_postprocess(text), expected)
+
+    def test_postprocess_explicit_answer_takes_priority(self):
+        text = "**B**\nAnswer: A\nAnswer: $C$\nD"
+        self.assertEqual(GPQA_Simple_Eval_postprocess(text), "C")
+
+    def test_postprocess_rejects_ambiguous_or_embedded_choices(self):
+        cases = (
+            "", "A and C", "A possible explanation.", "Option **D** is unlikely.",
+            "**A**\n\n# C", "A\nB\nC\nD", "Consider\nB\nbefore deciding.", "**E**", "**D",
+        )
+        for text in cases:
+            with self.subTest(text=text):
+                self.assertIsNone(GPQA_Simple_Eval_postprocess(text))
+
     def test_postprocess_no_match(self):
         result = GPQA_Simple_Eval_postprocess("This has no answer pattern")
         self.assertIsNone(result)
