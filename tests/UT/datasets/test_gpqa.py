@@ -83,6 +83,21 @@ class TestGPQA(unittest.TestCase):
         result = GPQA_Simple_Eval_postprocess("answer: B")
         self.assertEqual(result, 'B')
 
+    def test_postprocess_markdown_wrapped_option(self):
+        self.assertEqual(GPQA_Simple_Eval_postprocess("**D**\n\nExplanation."), "D")
+        self.assertEqual(GPQA_Simple_Eval_postprocess("# B\n\nExplanation."), "B")
+        self.assertEqual(GPQA_Simple_Eval_postprocess("C\n\nExplanation"), "C")
+        self.assertEqual(GPQA_Simple_Eval_postprocess("D"), "D")
+
+    def test_postprocess_answer_dollar(self):
+        self.assertEqual(GPQA_Simple_Eval_postprocess("Answer: A\nAnswer: $C$"), "C")
+
+    def test_postprocess_ambiguous_multi_option_returns_none(self):
+        # two distinct standalone option letters -> ambiguous, do not guess
+        self.assertIsNone(GPQA_Simple_Eval_postprocess("A\nB"))
+        # inline scattered letters in prose are not standalone picks
+        self.assertIsNone(GPQA_Simple_Eval_postprocess("The answer might be A or C in the text."))
+
     @patch("ais_bench.benchmark.datasets.gpqa.get_data_path", return_value="/fake/path")
     @patch("builtins.open")
     def test_dataset_multiple_rows(self, mock_open_file, mock_get_path):
