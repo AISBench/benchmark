@@ -11,6 +11,7 @@ on:
       - 'requirements/**'
       - 'requirements.txt'
       - 'tools/infer_serve_simulator/**'
+      - 'tools/herding_coreset_selector/**'
       - 'plugins/prefix_cache/**'
 
 concurrency:

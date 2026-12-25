@@ -82,7 +82,12 @@ class SmokeWorkflowTest(unittest.TestCase):
         # The smoke workflow keeps explicit path filters.
         triggers = WORKFLOW.get('on', WORKFLOW.get(True))
         paths = triggers['pull_request']['paths']
-        for name in ('requirements/**', 'requirements.txt', 'tools/infer_serve_simulator/**'):
+        for name in (
+            'requirements/**',
+            'requirements.txt',
+            'tools/infer_serve_simulator/**',
+            'tools/herding_coreset_selector/**',
+        ):
             self.assertIn(name, paths)
 
         # The UT workflow always triggers so required checks are reported for
