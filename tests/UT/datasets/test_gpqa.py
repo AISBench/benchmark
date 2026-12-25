@@ -75,6 +75,13 @@ class TestGPQA(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(GPQA_Simple_Eval_postprocess(text), "C")
 
+    def test_postprocess_answer_marker_must_stay_on_one_line(self):
+        self.assertIsNone(GPQA_Simple_Eval_postprocess("Answer:\n$C"))
+        self.assertEqual(
+            GPQA_Simple_Eval_postprocess("Answer: D\nAnswer:\n$C"), "D"
+        )
+        self.assertEqual(GPQA_Simple_Eval_postprocess("Answer:\t$D$"), "D")
+
     def test_postprocess_no_match(self):
         result = GPQA_Simple_Eval_postprocess("This has no answer pattern")
         self.assertIsNone(result)
