@@ -179,12 +179,13 @@ ais_bench --mode agentx \
   --agentx-dataset-variant 256k \
   --agentx-run-mode benchmark \
   --agentx-duration 900 \
-  --agentx-python /opt/venvs/agentx113/bin/python
+  --agentx-python /opt/venvs/agentx113/bin/python \
+  --work-dir outputs/agentx
 ```
 - Required arguments: `--url`, `--model-name`, `--path`, and `--agentx-dataset-variant`; `--agentx-python` specifies the separate environment with `agentx-harness` installed;
-- Example of the generated directory structure (`<run_id>` looks like `agentx_256k_batchsize_4`):
+- Example of the generated directory structure (actual artifacts are placed in the timestamped subdirectory `<timestamp>` under `--work-dir`, and `<run_id>` looks like `agentx_256k_batchsize_4`):
 ```bash
-outputs/agentx/
+outputs/agentx/<timestamp>/
 ├── configs/
 ├── logs/
 │   └── <run_id>/

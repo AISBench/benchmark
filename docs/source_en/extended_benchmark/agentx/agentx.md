@@ -63,13 +63,14 @@ To complete the agentic inference performance benchmarking capability of AISBenc
    - `full` (full context): [semianalysisai/cc-traces-weka-062126](https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126) (pinned revision `23f152f6f0f9399a85901b89a6458def0ef16729`)
    - `256k` (256K capped): [semianalysisai/cc-traces-weka-062126-256k](https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126-256k) (pinned revision `8fecd2fc56694469f758f0afbbb6335ad3043740`)
 
-   For example, download the `256k` corpus to a local directory (the directory root must contain `traces.jsonl`) and pass it via `--agentx-dataset-path`:
+   For example, download the `256k` corpus to a local directory and pass it via `--agentx-dataset-path`:
    ```bash
    hf download semianalysisai/cc-traces-weka-062126-256k \
      --repo-type dataset \
      --revision 8fecd2fc56694469f758f0afbbb6335ad3043740 \
      --local-dir /mnt/data/cc-traces-weka-062126-256K
    ```
+   `--agentx-dataset-path` must point to the directory specified by `--local-dir` itself (not its parent directory), and the directory root must contain `traces.jsonl`; otherwise validation fails with `dataset_path must contain traces.jsonl`.
 
 ### 2.2 Launching via CLI
 

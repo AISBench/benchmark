@@ -179,12 +179,13 @@ ais_bench --mode agentx \
   --agentx-dataset-variant 256k \
   --agentx-run-mode benchmark \
   --agentx-duration 900 \
-  --agentx-python /opt/venvs/agentx113/bin/python
+  --agentx-python /opt/venvs/agentx113/bin/python \
+  --work-dir outputs/agentx
 ```
 - 必需参数：`--url`、`--model-name`、`--path`、`--agentx-dataset-variant`；`--agentx-python` 指定独立安装 `agentx-harness` 的环境；
-- 生成目录结构示例（`<run_id>` 形如 `agentx_256k_batchsize_4`）：
+- 生成目录结构示例（实际产物位于 `--work-dir` 下带时间戳的子目录 `<timestamp>` 中，`<run_id>` 形如 `agentx_256k_batchsize_4`）：
 ```bash
-outputs/agentx/
+outputs/agentx/<timestamp>/
 ├── configs/
 ├── logs/
 │   └── <run_id>/

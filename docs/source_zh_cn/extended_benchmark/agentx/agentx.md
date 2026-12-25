@@ -63,13 +63,14 @@ AgentX是面向真实智能体负载的性能压测工具。它以 Weka 采集�
    - `full`（全上下文）：[semianalysisai/cc-traces-weka-062126](https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126)（登记 revision `23f152f6f0f9399a85901b89a6458def0ef16729`）
    - `256k`（256K 截断）：[semianalysisai/cc-traces-weka-062126-256k](https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126-256k)（登记 revision `8fecd2fc56694469f758f0afbbb6335ad3043740`）
 
-   例如下载 `256k` 语料到本地目录（目录根下需包含 `traces.jsonl`），再通过 `--agentx-dataset-path` 传入：
+   例如下载 `256k` 语料到本地目录，再通过 `--agentx-dataset-path` 传入：
    ```bash
    hf download semianalysisai/cc-traces-weka-062126-256k \
      --repo-type dataset \
      --revision 8fecd2fc56694469f758f0afbbb6335ad3043740 \
      --local-dir /mnt/data/cc-traces-weka-062126-256K
    ```
+   `--agentx-dataset-path` 需传入 `--local-dir` 指定的目录本身（而非其上级目录），且目录根下必须包含 `traces.jsonl`，否则会触发 `dataset_path must contain traces.jsonl` 校验失败。
 
 ### 2.2 CLI 命令启动
 
