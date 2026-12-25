@@ -1,15 +1,162 @@
 import re
+from functools import lru_cache
 
 from ais_bench.benchmark.registry import TEXT_POSTPROCESSORS
 from ais_bench.benchmark.utils.logging import AISLogger
 
 logger = AISLogger()
 
+# Reasoning tag pairs handled without any configuration.
+# Keep this list limited to formats whose historical scores are expected to
+# change; everything else must be opted in through ``think_tag_pairs``, so a
+# model that used to leak its reasoning section keeps the same behavior.
+#   <think>...</think>              Qwen3 / DeepSeek-R1 distill / GLM-4.5 /
+#                                   MiniMax-M2 / Step-3 / Olmo3 / PLaMo3
+#   [THINK]...[/THINK]              Mistral Magistral
+# Seed-OSS (<seed:think>) and other formats are supported via ``think_tag_pairs``.
+# Unknown think-like tags left in the text trigger a warning, so a new format
+# shows up in the first run instead of silently producing a wrong score.
+DEFAULT_THINK_TAG_PAIRS: tuple[tuple[str, str], ...] = (
+    ("<think>", "</think>"),
+    ("[THINK]", "[/THINK]"),
+)
+
+# Matches a think-like tag left in the text, e.g. "</think>" or "[THINK]".
+# Only used to warn about formats that are not handled yet.
+_RESIDUAL_THINK_TAG_PATTERN = re.compile(
+    r"[<\[]\s*/?\s*[A-Za-z0-9_.:|/-]*think[A-Za-z0-9_.:|/-]*\s*[>\]]",
+    re.IGNORECASE,
+)
+
+# Remembers the tags already reported, so a broken dataset logs once instead of
+# once per sample. Clear it in tests that assert on the warning.
+_WARNED_TAGS: set[str] = set()
+
+
+@lru_cache(maxsize=128)
+def _token_pattern(token: str, case_sensitive: bool) -> re.Pattern:
+    """Compile ``token`` as a literal, never as a regular expression."""
+    flags = 0 if case_sensitive else re.IGNORECASE
+    return re.compile(re.escape(token), flags)
+
+
+@lru_cache(maxsize=128)
+def _section_pattern(start: str, end: str, case_sensitive: bool) -> re.Pattern:
+    """Compile the non-greedy regex removing one reasoning section."""
+    flags = re.DOTALL if case_sensitive else re.DOTALL | re.IGNORECASE
+    return re.compile(rf"{re.escape(start)}.*?{re.escape(end)}", flags)
+
+
+def _check_token(token: str, name: str) -> str:
+    if not token:
+        raise ValueError(f"{name} must not be empty")
+    return token
+
+
+def _resolve_tag_pairs(
+    think_start_token: str | None,
+    think_end_token: str | None,
+    think_tag_pairs: list[tuple[str, str]] | None,
+) -> tuple[tuple[str, str], ...]:
+    if think_tag_pairs is not None:
+        if not think_tag_pairs:
+            raise ValueError(
+                "think_tag_pairs must contain at least one (start, end) pair"
+            )
+        pairs = []
+        for pair in think_tag_pairs:
+            if isinstance(pair, str) or len(pair) != 2:
+                raise ValueError(
+                    "each item of think_tag_pairs must be a (start, end) pair"
+                )
+            start, end = pair
+            pairs.append(
+                (
+                    _check_token(str(start), "think_tag_pairs start token"),
+                    _check_token(str(end), "think_tag_pairs end token"),
+                )
+            )
+        return tuple(pairs)
+    if think_start_token is not None and think_end_token is not None:
+        return (
+            (
+                _check_token(think_start_token, "think_start_token"),
+                _check_token(think_end_token, "think_end_token"),
+            ),
+        )
+    # Historically the missing side silently fell back to the <think> defaults,
+    # so a config that overrides only one token keeps working.
+    if think_start_token is not None:
+        return (
+            (
+                _check_token(think_start_token, "think_start_token"),
+                DEFAULT_THINK_TAG_PAIRS[0][1],
+            ),
+        )
+    if think_end_token is not None:
+        return (
+            (
+                DEFAULT_THINK_TAG_PAIRS[0][0],
+                _check_token(think_end_token, "think_end_token"),
+            ),
+        )
+    return DEFAULT_THINK_TAG_PAIRS
+
+
+def _strip_reasoning_sections(
+    text: str,
+    pairs: tuple[tuple[str, str], ...],
+    case_sensitive: bool,
+    strip_unclosed: bool,
+) -> str:
+    starts = [_token_pattern(start, case_sensitive) for start, _ in pairs]
+    if not any(pattern.search(text) for pattern in starts):
+        # A dangling end tag only means "the output starts inside the reasoning
+        # section" when no start tag of any supported format is present.
+        last_end = -1
+        for _, end in pairs:
+            for match in _token_pattern(end, case_sensitive).finditer(text):
+                last_end = max(last_end, match.end())
+        if last_end != -1:
+            return text[last_end:]
+
+    for start, end in pairs:
+        text = _section_pattern(start, end, case_sensitive).sub("", text)
+        if strip_unclosed:
+            # The output was cut before the end tag, so everything from the
+            # start tag on is reasoning and no answer is left to extract. A tag
+            # in the middle of the text is a literal occurrence, keep it.
+            match = _token_pattern(start, case_sensitive).search(text)
+            if match is not None and not text[: match.start()].strip():
+                text = text[: match.start()]
+    return text
+
+
+def _warn_residual_think_tag(
+    text: str, pairs: tuple[tuple[str, str], ...], case_sensitive: bool
+) -> None:
+    known = [token for pair in pairs for token in pair]
+    for match in _RESIDUAL_THINK_TAG_PATTERN.finditer(text):
+        tag = match.group(0)
+        if any(_token_pattern(token, case_sensitive).fullmatch(tag) for token in known):
+            continue
+        # Opening and closing tags of the same format share one report.
+        name = tag.strip("<>[]/ \t\n").lower()
+        if name in _WARNED_TAGS:
+            continue
+        _WARNED_TAGS.add(name)
+        logger.warning(
+            "extract_non_reasoning_content: unrecognized reasoning tag %r left in "
+            "the text, pass think_tag_pairs to handle this model's format",
+            tag,
+        )
+        return
+
 
 @TEXT_POSTPROCESSORS.register_module('keep-reasoning-content')
 def keep_reasoning_content(
     text: str | list,
-) -> str:
+) -> str | list:
     """Same processing as ``extract_non_reasoning_content`` but preserves
     ``<think>`` / ``</think>`` tags so downstream format-checking (e.g.
     ``format_reward`` in geometry3k) can still verify tag presence.
@@ -33,56 +180,75 @@ def _keep_single(item: str) -> str:
 @TEXT_POSTPROCESSORS.register_module('extract-non-reasoning-content')
 def extract_non_reasoning_content(
     text: str | list,
-    think_start_token: str = '<think>',
-    think_end_token: str = '</think>',
-) -> str:
-    """Extract content after the last reasoning tag from text.
+    think_start_token: str | None = None,
+    think_end_token: str | None = None,
+    think_tag_pairs: list[tuple[str, str]] | None = None,
+    case_sensitive: bool = True,
+    strip_unclosed_reasoning: bool = False,
+) -> str | list:
+    """Extract content outside of the reasoning tags from model output.
 
-    When only end token is present, returns content after the end token.
-    When both tokens are present, removes all content between start and end tokens.
+    Several reasoning formats are recognized by default, see
+    ``DEFAULT_THINK_TAG_PAIRS``. Other formats can be handled either with
+    ``think_tag_pairs`` (several pairs at once) or with
+    ``think_start_token``/``think_end_token`` (a single pair).
+
+    When only the end token is present, the content after it is returned.
+    When the end token is missing (the output was truncated inside the
+    reasoning section), the text is returned unchanged unless
+    ``strip_unclosed_reasoning`` is enabled, which drops the reasoning section
+    so that no answer is extracted from it. A tag that appears in the middle
+    of the text is treated as literal content and kept.
+
+    Nested reasoning tags are not supported: only the innermost section is
+    removed.
 
     Args:
-        text (str): Input text containing reasoning tags.
-        think_start_token (str, optional): Start token for reasoning section. Defaults to '<think>'.
-        think_end_token (str, optional): End token for reasoning section. Defaults to '</think>'.
+        text (str | list): Input text, or a list of texts.
+        think_start_token (str, optional): Start token of a single reasoning
+            format. When only one side is given, the other side keeps the
+            historical ``<think>`` / ``</think>`` default.
+        think_end_token (str, optional): End token of the same format.
+        think_tag_pairs (list[tuple[str, str]], optional): Reasoning tag pairs
+            to use instead of ``DEFAULT_THINK_TAG_PAIRS``.
+        case_sensitive (bool): Match tags case-sensitively. Defaults to True.
+        strip_unclosed_reasoning (bool): Drop the content from an unmatched
+            start token to the end of the output. Defaults to False, which
+            keeps the historical behavior of returning the text unchanged.
 
     Returns:
         str: Processed text after removing reasoning sections.
 
     Examples:
-        >>> # When only end token exists
-        >>> text = "This is a test.</think> How are you?"
-        >>> extract_non_reasoning_content(text)
-        'How are you?'
-
-        >>> # When both tokens exist
         >>> text = "Start<think>reasoning here</think> End"
         >>> extract_non_reasoning_content(text)
         'Start End'
 
-        >>> # When input is a list
-        >>> texts = ["Start<think>reasoning</think> End", "Test</think> Result"]
-        >>> extract_non_reasoning_content(texts)
-        ['Start End', 'Result']
+        >>> text = "Start[THINK]reasoning here[/THINK] End"
+        >>> extract_non_reasoning_content(text)
+        'Start End'
+
+        >>> extract_non_reasoning_content("Test</think> Result")
+        'Result'
+
+        >>> extract_non_reasoning_content(["A<think>x</think>B", "Test</think> R"])
+        ['AB', 'R']
     """
+    pairs = _resolve_tag_pairs(think_start_token, think_end_token, think_tag_pairs)
     logger.debug(
-        f"extract_non_reasoning_content: start_token='{think_start_token}', end_token='{think_end_token}'"
+        f"extract_non_reasoning_content: tag_pairs={pairs}, "
+        f"case_sensitive={case_sensitive}, "
+        f"strip_unclosed_reasoning={strip_unclosed_reasoning}"
     )
 
     def _process_single(item: str):
         # Keep historical behavior for non-string input.
         if not isinstance(item, str):
             return item
-        if think_start_token not in item and think_end_token in item:
-            result = item.split(think_end_token)[-1].strip()
-            logger.debug(
-                f"extract_non_reasoning_content: only end token present -> length={len(result)}"
-            )
-            return result
-
-        reasoning_regex = re.compile(rf'{think_start_token}(.*?){think_end_token}',
-                                     re.DOTALL)
-        non_reasoning_content = reasoning_regex.sub('', item).strip()
+        non_reasoning_content = _strip_reasoning_sections(
+            item, pairs, case_sensitive, strip_unclosed_reasoning
+        ).strip()
+        _warn_residual_think_tag(non_reasoning_content, pairs, case_sensitive)
         logger.debug(
             f"extract_non_reasoning_content: removed reasoning sections -> length={len(non_reasoning_content)}"
         )
@@ -101,9 +267,12 @@ def extract_non_reasoning_content(
 @TEXT_POSTPROCESSORS.register_module('extract-non-reasoning-content-raw')
 def extract_non_reasoning_content_raw(
     text: str | list,
-    think_start_token: str = '<think>',
-    think_end_token: str = '</think>',
-) -> str:
+    think_start_token: str | None = None,
+    think_end_token: str | None = None,
+    think_tag_pairs: list[tuple[str, str]] | None = None,
+    case_sensitive: bool = True,
+    strip_unclosed_reasoning: bool = False,
+) -> str | list:
     """Extract content after the last reasoning tag from text, preserving whitespace.
 
     Same as ``extract_non_reasoning_content`` but does **not** call ``.strip()``
@@ -115,36 +284,36 @@ def extract_non_reasoning_content_raw(
     must see the raw model output.
 
     Args:
-        text (str | list): Input text containing reasoning tags.
-        think_start_token (str): Start token for reasoning section.
-            Defaults to ``'<think>'``.
-        think_end_token (str): End token for reasoning section.
-            Defaults to ``'</think>'``.
+        text (str | list): Input text, or a list of texts.
+        think_start_token (str, optional): Start token of a single reasoning
+            format. When only one side is given, the other side keeps the
+            historical ``<think>`` / ``</think>`` default.
+        think_end_token (str, optional): End token of the same format.
+        think_tag_pairs (list[tuple[str, str]], optional): Reasoning tag pairs
+            to use instead of ``DEFAULT_THINK_TAG_PAIRS``.
+        case_sensitive (bool): Match tags case-sensitively. Defaults to True.
+        strip_unclosed_reasoning (bool): Drop the content from an unmatched
+            start token to the end of the output. Defaults to False, which
+            keeps the historical behavior of returning the text unchanged.
 
     Returns:
         str: Processed text with reasoning sections removed, but original
         surrounding whitespace preserved.
     """
+    pairs = _resolve_tag_pairs(think_start_token, think_end_token, think_tag_pairs)
     logger.debug(
         f"extract_non_reasoning_content_raw: "
-        f"start_token='{think_start_token}', end_token='{think_end_token}'"
+        f"tag_pairs={pairs}, case_sensitive={case_sensitive}, "
+        f"strip_unclosed_reasoning={strip_unclosed_reasoning}"
     )
 
     def _process_single(item: str):
         if not isinstance(item, str):
             return item
-        if think_start_token not in item and think_end_token in item:
-            result = item.split(think_end_token)[-1]
-            logger.debug(
-                f"extract_non_reasoning_content_raw: "
-                f"only end token present -> length={len(result)}"
-            )
-            return result
-
-        reasoning_regex = re.compile(
-            rf'{think_start_token}(.*?){think_end_token}', re.DOTALL
+        non_reasoning_content = _strip_reasoning_sections(
+            item, pairs, case_sensitive, strip_unclosed_reasoning
         )
-        non_reasoning_content = reasoning_regex.sub('', item)
+        _warn_residual_think_tag(non_reasoning_content, pairs, case_sensitive)
         logger.debug(
             f"extract_non_reasoning_content_raw: "
             f"removed reasoning sections -> length={len(non_reasoning_content)}"
