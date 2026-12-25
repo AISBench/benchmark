@@ -176,13 +176,15 @@ docker pull ${AGENTX_IMAGE}
 # Zero-installation dry run: create a redacted plan without contacting the server or downloading traces
 docker run --rm --network host -v /mnt/weight:/mnt/weight ${AGENTX_IMAGE} \
   ais_bench --mode agentx --url http://127.0.0.1:8000 \
-  --model-name qwen3.8 --path /mnt/weight/Qwen3.8-27B-w8a8 --batch-size 1 --dry-run
+  --model-name qwen3.8 --path /mnt/weight/Qwen3.8-27B-w8a8 --batch-size 1 \
+  --agentx-dataset-variant 256k --dry-run
 
 # Formal run: mount an output directory; use a fresh directory for each concurrency point
 docker run --rm --network host -v /mnt/weight:/mnt/weight \
   -v "$PWD"/outputs:/benchmark/outputs ${AGENTX_IMAGE} \
   ais_bench --mode agentx --url http://127.0.0.1:8000 \
-  --model-name qwen3.8 --path /mnt/weight/Qwen3.8-27B-w8a8 --batch-size 8
+  --model-name qwen3.8 --path /mnt/weight/Qwen3.8-27B-w8a8 --batch-size 8 \
+  --agentx-dataset-variant 256k
 ```
 
 For releases, `docker/agentx/build_agentx.sh`'s `--push 1`, `--multi-arch 1`, and `--upload 1` behave exactly as they do for standard images. GHCR manifests and OBS archives include `-agentx` after `py_version`. An archive is named `ais_bench_benchmark_image_${TAG}-ubuntu24.04-py312-agentx-${arch}.tar.gz`.

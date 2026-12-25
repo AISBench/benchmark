@@ -59,7 +59,18 @@ AgentX是面向真实智能体负载的性能压测工具。它以 Weka 采集�
    参考[镜像概览](https://github.com/AISBench/benchmark/blob/master/docker/OVERVIEW.zh.md)的“快速开始 → 运行已有镜像”章节启动 AgentX 容器（AgentX 镜像已内置 AISBench 和 AgentX 环境）。
 2. 准备模型服务：OpenAI 兼容的 Chat Completions 接口。推理模型上下文窗口根据测试语料调整，至少为256K tokens。使用`vllm`部署模型时，需要设置`--max-model-len` >= 262144，建议显示开启`--enable-prefix-caching`、`--enable-prompt-tokens-details`。
 3. 准备 tokenizer：模型权重目录必须存在，会作为 `--tokenizer` 传给 AgentX。
-4. 准备语料：不传 `--agentx-dataset-path` 时由 AgentX 自动下载公共语料；离线环境请传本地 `traces.jsonl` 所在目录。
+4. 准备语料：不传 `--agentx-dataset-path` 时由 AgentX 自动下载公共语料；离线环境请传本地 `traces.jsonl` 所在目录。官方语料托管在 Hugging Face，可从以下仓库获取 `traces.jsonl`：
+   - `full`（全上下文）：[semianalysisai/cc-traces-weka-062126](https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126)（登记 revision `23f152f6f0f9399a85901b89a6458def0ef16729`）
+   - `256k`（256K 截断）：[semianalysisai/cc-traces-weka-062126-256k](https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126-256k)（登记 revision `8fecd2fc56694469f758f0afbbb6335ad3043740`）
+
+   例如下载 `256k` 语料到本地目录，再通过 `--agentx-dataset-path` 传入：
+   ```bash
+   hf download semianalysisai/cc-traces-weka-062126-256k \
+     --repo-type dataset \
+     --revision 8fecd2fc56694469f758f0afbbb6335ad3043740 \
+     --local-dir /mnt/data/cc-traces-weka-062126-256K
+   ```
+   `--agentx-dataset-path` 需传入 `--local-dir` 指定的目录本身（而非其上级目录），且目录根下必须包含 `traces.jsonl`，否则会触发 `dataset_path must contain traces.jsonl` 校验失败。
 
 ### 2.2 CLI 命令启动
 
@@ -96,11 +107,13 @@ ais_bench --mode agentx \
   --agentx-dataset-variant 256k \
   --agentx-run-mode benchmark \
   --agentx-duration 900 \
+  --cooldown 10 \
   --agentx-python /opt/venvs/agentx113/bin/python \
   --work-dir ./agentx_bench
 ```
 
 - 上例使用官方公共语料（由 AgentX 下载）；如需离线或自定义语料，追加 `--agentx-dataset-path`，此时有效结果的口径为 `internal_only`。
+- 多个并发档之间默认等待 5 秒，可用 `--cooldown` 调整（上例设为 10 秒，`--cooldown 0` 关闭）；单档无档间等待。
 
 #### 2.2.3 高级配置
 
@@ -116,12 +129,10 @@ ais_bench --mode agentx \
   --agentx-dataset-path /mnt/data/cc-traces-weka-062126-256K \
   --agentx-env HF_HUB_OFFLINE=1 --agentx-env NO_PROXY='*' \
   --agentx-env AGENTX_PROCESS_TIMEOUT=7200 \
-  --cooldown 10 \
   --work-dir ./agentx_bench
 ```
 
 - `--agentx-env` 可重复，`KEY=VALUE` 格式，只作用于 AgentX 子进程。
-- `--cooldown` 控制档间等待：多档默认 5 秒，单档只有显式传入才等待。
 - `--agentx-dataset-path` 指定的本地语料会在非 smoke 模式下校验 `traces.jsonl` 的 sha256 与官方登记值，不一致直接失败；smoke 允许继续并记录不一致。
 
 **追加 AgentX 原始参数**
