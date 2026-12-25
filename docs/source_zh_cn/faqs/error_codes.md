@@ -1029,6 +1029,12 @@ aime2024_infer_cfg = dict(
 ### 解决办法
 如有解决此问题的诉求，[请提issue](https://github.com/AISBench/benchmark/issues)，请在issue描述中附上此错误码。
 
+## MODEL-PARAM-006
+### 错误描述
+模型配置中的 `max_out_len` 不是正整数（为 0、负数或非数字字符串）。该值在模型构造阶段即被拦截，避免把非正值透传给服务端或在 PPL 路径触发 `AttributeError`。
+### 解决办法
+将模型配置文件里的 `max_out_len` 改为正整数（例如 `max_out_len=512`）。
+
 ## MODEL-TYPE-001
 ### 错误描述
 数据集配置文件中，提示词工程模板中不支持一组字符串。
