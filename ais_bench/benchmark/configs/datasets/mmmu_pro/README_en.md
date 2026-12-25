@@ -73,7 +73,11 @@ mmmu_pro
 
 Each task prefers its Parquet subdirectory. Missing or empty shards stop evaluation. If the subdirectory is absent, the loader reads the corresponding legacy OpenCompass file (`MMMU_Pro_10c.tsv` or `MMMU_Pro_V.tsv`) from the dataset root. Set `path` directly to the TSV file to select the legacy data explicitly. Multiple TSV rows can reference the same image by its `index`.
 
-**Image cache for Parquet.** Extracted images are cached by content hash under `images/` in the corresponding subdirectory. The file extension follows the embedded image format (JPEG, PNG, WebP, GIF or BMP). JPEG-compatible MPO images retain their original bytes with a `.jpg` extension. For a read-only dataset, add the following line after the dataset import in your task config, using a writable absolute path. This setting applies only to the four `options10` and `vision` tasks when reading Parquet.
+**Image cache for Parquet.** Extracted images are cached by content hash under `images/` in the corresponding subdirectory. The file extension follows the embedded image format (JPEG, PNG, WebP, GIF or BMP). JPEG-compatible MPO images retain their original bytes with a `.jpg` extension.
+
+If a cached file differs in size from the original image, the loader rebuilds it from Parquet. If the cache entry is a directory, a symbolic link or another non-regular file, the loader raises an error and leaves the entry untouched.
+
+For a read-only dataset, add the following line after the dataset import in your task config, using a writable absolute path. This setting applies only to the four `options10` and `vision` tasks when reading Parquet.
 
 ```python
 datasets[0]['image_cache_dir'] = '/path/to/writable/mmmu_pro_images'

@@ -2,6 +2,7 @@ import ast
 import hashlib
 import json
 import os
+import stat
 import string
 from collections import defaultdict
 from io import BytesIO
@@ -31,7 +32,7 @@ IMAGE_SUFFIXES = {
 
 
 def _image_path(image, cache):
-    # Ignore paths embedded in the dataset. Reuse only identical image bytes.
+    # Ignore paths embedded in the dataset. Derive the cache key from the original bytes.
     data = image.get('bytes') if image else None
     if not data:
         raise ValueError('MMMU-Pro requires embedded image bytes')
@@ -43,14 +44,24 @@ def _image_path(image, cache):
     except UnidentifiedImageError as exc:
         raise ValueError('Unrecognized MMMU-Pro image format') from exc
     path = cache / (hashlib.sha256(data).hexdigest() + suffix)
-    if not path.exists():
-        tmp = NamedTemporaryFile(dir=cache, delete=False)
-        try:
-            with tmp:
-                tmp.write(data)
-            os.replace(tmp.name, path)
-        finally:
-            Path(tmp.name).unlink(missing_ok=True)
+    try:
+        cached = path.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        if not stat.S_ISREG(cached.st_mode):
+            raise ValueError(f'MMMU-Pro image cache entry is not a regular file: {path}')
+        if cached.st_size == len(data):
+            return str(path)
+
+    # Publish missing or repaired images atomically for concurrent readers.
+    tmp = NamedTemporaryFile(dir=cache, delete=False)
+    try:
+        with tmp:
+            tmp.write(data)
+        os.replace(tmp.name, path)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
     return str(path)
 
 

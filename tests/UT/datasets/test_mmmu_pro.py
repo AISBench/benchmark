@@ -536,6 +536,36 @@ class TestOfficialMMMUPro(unittest.TestCase):
                 self.assertIn(str(path), sample['content'])
                 self.assertEqual(path.read_bytes(), data)
 
+    def test_rebuild_truncated_cache_and_reuse_intact_image(self):
+        self._write(self.standard, [self._row('x', 4, 'A')])
+        cache = self.root / 'shared'
+        data = self.image['bytes']
+        path = cache / (hashlib.sha256(data).hexdigest() + '.png')
+
+        def load_sample():
+            return MMMUProOptions10Dataset.load(str(self.root), image_cache_dir=str(cache))[0]
+
+        load_sample()
+        for damaged in (b'', data[:-1], data + b'x'):
+            with self.subTest(size=len(damaged)):
+                path.write_bytes(damaged)
+                self.assertIn(str(path), load_sample()['content'])
+                self.assertEqual(path.read_bytes(), data)
+        with patch('ais_bench.benchmark.datasets.mmmu_pro.NamedTemporaryFile') as tmp:
+            self.assertIn(str(path), load_sample()['content'])
+            tmp.assert_not_called()
+
+    def test_reject_directory_at_cached_image_path(self):
+        vision = self.root / 'vision'
+        vision.mkdir()
+        self._write(vision, [dict(id='v', subject='Art', image=self.image,
+                                  options="['left', 'right']", answer='B')])
+        path = vision / 'images' / (hashlib.sha256(self.image['bytes']).hexdigest() + '.png')
+        path.mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, 'regular file'):
+            MMMUProVisionDataset.load(str(self.root))
+        self.assertTrue(path.is_dir())
+
     def test_vision_preserves_jpeg_compatible_mpo(self):
         vision = self.root / 'vision'
         vision.mkdir()

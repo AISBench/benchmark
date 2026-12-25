@@ -73,7 +73,11 @@ mmmu_pro
 
 每种设置优先读取对应的 Parquet 子目录。分片缺失或为空时会停止评测。若子目录不存在，则读取数据集根目录下对应的旧版 OpenCompass 文件（`MMMU_Pro_10c.tsv` 或 `MMMU_Pro_V.tsv`）。将 `path` 直接指向 TSV 文件可明确指定旧版数据。多行 TSV 记录可以通过 `index` 引用同一张图片。
 
-**Parquet 图片缓存。** 提取的图片按内容哈希缓存在对应子目录的 `images/` 中，文件后缀与内嵌图片的实际格式（JPEG、PNG、WebP、GIF 或 BMP）一致。兼容 JPEG 的 MPO 图片使用 `.jpg` 后缀并保留原始字节。如果数据集以只读方式挂载，在任务配置中导入数据集后添加以下代码，指定可写的绝对路径。该设置仅用于 `options10` 和 `vision` 四个任务读取 Parquet 的场景。
+**Parquet 图片缓存。** 提取的图片按内容哈希缓存在对应子目录的 `images/` 中，文件后缀与内嵌图片的实际格式（JPEG、PNG、WebP、GIF 或 BMP）一致。兼容 JPEG 的 MPO 图片使用 `.jpg` 后缀并保留原始字节。
+
+加载时，若缓存文件大小与原图不符，加载器会从 Parquet 重建该图片。若缓存路径指向目录、符号链接等非普通文件，加载器会报错并保留原路径。
+
+如果数据集以只读方式挂载，在任务配置中导入数据集后添加以下代码，指定可写的绝对路径。该设置仅用于 `options10` 和 `vision` 四个任务读取 Parquet 的场景。
 
 ```python
 datasets[0]['image_cache_dir'] = '/path/to/writable/mmmu_pro_images'
