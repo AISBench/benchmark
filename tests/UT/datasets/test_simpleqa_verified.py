@@ -100,6 +100,35 @@ class TestSimpleQAVerifiedJudgeEvaluator(unittest.TestCase):
             ["correct", "incorrect", "not_attempted"],
         )
 
+    def test_dump_eval_details_preserves_scored_text_and_references(self):
+        from ais_bench.benchmark.tasks.openicl_eval import OpenICLEvalTask
+
+        evaluator = SimpleQAVerifiedJudgeEvaluator()
+        predictions = ["A", "A"]
+        references = ["Gold-0", "Gold-1"]
+        test_set = [{"subdivision": "simpleqa", "idx": i} for i in range(2)]
+        result = evaluator.evaluate(
+            1, 1, test_set, predictions=predictions, references=references,
+            content=["C", None],
+        )
+        self.assertEqual(result["accuracy"], 50.0)
+        pred_dicts = [
+            {"origin_prompt": f"Prompt-{i}", "prediction": prediction}
+            for i, prediction in enumerate(predictions)
+        ]
+        details = OpenICLEvalTask.format_details(
+            evaluator, predictions, [], references, result["details"],
+            None, pred_dicts,
+        )
+        self.assertEqual(details.pop("type"), "GEN")
+        self.assertEqual(len(details), 2)
+        for i, (grade_text, correct) in enumerate([("C", False), ("A", True)]):
+            detail = details[str(i)]
+            self.assertEqual(detail["origin_prediction"], predictions[i])
+            self.assertEqual(detail["predictions"], [grade_text])
+            self.assertEqual(detail["references"], [references[i]])
+            self.assertEqual(detail["correct"], [correct])
+
     def test_score_with_unparsable_prediction(self):
         evaluator = SimpleQAVerifiedJudgeEvaluator()
         result = evaluator.score(
@@ -122,6 +151,9 @@ class TestSimpleQAVerifiedJudgeEvaluator(unittest.TestCase):
             ["not_attempted", "correct"],
         )
         self.assertEqual(result["parse_error_rate"], 0.0)
+        self.assertEqual(
+            [detail["pred"] for detail in result["details"]], ["C", "A"]
+        )
 
     def test_length_mismatch(self):
         evaluator = SimpleQAVerifiedJudgeEvaluator()
@@ -256,6 +288,26 @@ class TestSimpleQAVerifiedDataset(unittest.TestCase):
                 SimpleQAVerifiedDataset.load(csv_path)
             self.assertIn("row 2", str(ctx.exception))
             self.assertIn("answer", str(ctx.exception))
+
+    @patch(
+        "ais_bench.benchmark.datasets.simpleqa_verified.get_data_path",
+        side_effect=lambda path: path,
+    )
+    def test_quoted_comma_vs_surplus_columns(self, _mock_get_path):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            csv_path = os.path.join(tmp_dir, "commas.csv")
+            self._write_csv(
+                csv_path, ["problem", "answer"],
+                [{"problem": "What is 1,000 plus 1?", "answer": "1001"}],
+            )
+            dataset = SimpleQAVerifiedDataset.load(csv_path)
+            self.assertEqual(dataset[0]["problem"], "What is 1,000 plus 1?")
+            self.assertEqual(dataset[0]["answer"], "1001")
+
+            with open(csv_path, "w", encoding="utf-8", newline="") as f:
+                f.write("problem,answer\nWhat is 1,000 plus 1?,1001\n")
+            with self.assertRaisesRegex(ValueError, r"row 2.*extra column"):
+                SimpleQAVerifiedDataset.load(csv_path)
 
     @patch(
         "ais_bench.benchmark.datasets.simpleqa_verified.get_data_path",

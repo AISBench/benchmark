@@ -145,6 +145,11 @@ class SimpleQAVerifiedDataset(BaseDataset):
                     + ", ".join(sorted(missing))
                 )
             for row in reader:
+                if None in row:
+                    raise ValueError(
+                        f"SimpleQA Verified csv row {reader.line_num} "
+                        "has extra column(s) beyond the header"
+                    )
                 missing_fields = [
                     field
                     for field in ("problem", "answer")
@@ -217,11 +222,14 @@ class SimpleQAVerifiedJudgeEvaluator(BaseEvaluator):
         ]
         results["details"] = [
             {
-                "pred": prediction,
+                "pred": judge_output,
+                "answer": reference,
                 "grade": grade,
                 "correct": grade == "correct",
                 "parsed": parsed is not None,
             }
-            for prediction, grade, parsed in zip(predictions, normalized, grades)
+            for judge_output, reference, grade, parsed in zip(
+                judge_outputs, references, normalized, grades
+            )
         ]
         return results
