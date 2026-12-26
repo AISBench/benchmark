@@ -57,6 +57,7 @@ AISBench Benchmark当前支持的数据集类型如下：
 | mrcr            | 长序列（多针检索）       | [详细介绍](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/mrcr/README.md)            |
 | needlebench_v2  | 长序列                   | [详细介绍](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/needlebench_v2/README.md)  |
 | piqa            | 物理常识推理             | [详细介绍](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/piqa/README.md)            |
+| simpleqa_verified | 事实性问答（参数化知识） | [详细介绍](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/simpleqa_verified/README.md) |
 | siqa            | 社会常识推理             | [详细介绍](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/siqa/README.md)            |
 | SuperGLUE_BoolQ | 自然语言理解（问答）     | [详细介绍](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/SuperGLUE_BoolQ/README.md) |
 | triviaqa        | 知识问答                 | [详细介绍](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/triviaqa/README.md)        |
