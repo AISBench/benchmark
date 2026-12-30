@@ -1065,6 +1065,12 @@ There is no direct solution available yet.
 ### Solution
 If you need to resolve this issue, [please raise an issue](https://github.com/AISBench/benchmark/issues) and include this error code in the issue description.
 
+## MODEL-PARAM-006
+### Error Description
+`max_out_len` in the model configuration is not a positive integer (it is 0, negative, or a non-numeric string). The value is rejected at model construction time to avoid forwarding a non-positive value to the server or triggering an `AttributeError` on the PPL path.
+### Solution
+Set `max_out_len` in the model configuration file to a positive integer (e.g. `max_out_len=512`).
+
 ## MODEL-TYPE-001
 ### Error Description
 In the dataset configuration file, a set of strings is not supported in the prompt engineering template.

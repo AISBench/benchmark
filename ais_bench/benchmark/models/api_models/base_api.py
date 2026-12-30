@@ -96,6 +96,24 @@ class BaseAPIModel(BaseModel):
             self.logger = AISLogger()
         self.path = path
         self.stream = stream
+        # Fail-fast at model construction: a non-positive or non-integer
+        # max_out_len is almost certainly a config typo and should surface
+        # here (with the config field named) rather than later as a stray
+        # exception during request building that escapes generate()'s
+        # retry/error_info handling. Per-sample max_out_len arriving from
+        # CSV-backed datasets is re-checked (and coerced) in get_request_body.
+        try:
+            max_out_len_int = int(max_out_len)
+        except (TypeError, ValueError):
+            raise AISBenchValueError(
+                MODEL_CODES.INVALID_MAX_OUT_LEN,
+                f"max_out_len must be a positive integer, got {max_out_len!r}.",
+            )
+        if max_out_len_int <= 0:
+            raise AISBenchValueError(
+                MODEL_CODES.INVALID_MAX_OUT_LEN,
+                f"max_out_len must be a positive integer, got {max_out_len!r}.",
+            )
         self.max_out_len = max_out_len
         self.retry = retry
         self.headers = {"Content-Type": "application/json"}
