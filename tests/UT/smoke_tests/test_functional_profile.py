@@ -37,6 +37,14 @@ DATA_CASES = (
 )
 PRESSURE_CEVAL = (CASES / 'run_server_pressure/diff_dataset_kinds/pressure_dataset_ceval'
                   '/ais_bench_configs/datasets/ceval/pressure_dataset_ceval.py')
+# Optional-capability perf cases (spec-decode, warmup, batch sweep) opt into
+# AISBENCH_SMOKE_FAST so they finish within the 60s smoke timeout; register their
+# config paths so the confinement guard accepts them.
+OPTIONAL_FLAG_CASES = (
+    ('perf_optional_flags', 'perf_spec_decode_metrics_na_gsm8k', 'gsm8k'),
+    ('perf_optional_flags', 'perf_num_warmups_gsm8k', 'gsm8k'),
+    ('perf_batch_sweep', 'perf_batch_size_sweep_gsm8k', 'gsm8k'),
+)
 JUDGE_CASES = tuple(sorted((CASES / 'run_server_accuracy/judge_model').glob('*/run.sh')))
 SHAREGPT_RUN = (CASES / 'run_server_performance/stream_apis'
                 '/perf_vllm_api_stream_chat_multiturn_sharegpt/run.sh')
@@ -216,6 +224,12 @@ class FunctionalConfigTest(unittest.TestCase):
         allowed.update(config_path(group, case, 'datasets', dataset)
                        for group, case, dataset, _ in DATA_CASES)
         allowed.add(PRESSURE_CEVAL)
+        # Optional-capability perf cases use the fast marker / SMOKE_FAST switch
+        # to stay within the smoke timeout; both their model and dataset configs
+        # are registered here.
+        allowed.update(config_path(group, case) for group, case, _ in OPTIONAL_FLAG_CASES)
+        allowed.update(config_path(group, case, 'datasets', dataset)
+                       for group, case, dataset in OPTIONAL_FLAG_CASES)
         switched = set()
         for path in CASES.rglob('*.py'):
             if 'ais_bench_configs' not in path.parts:
