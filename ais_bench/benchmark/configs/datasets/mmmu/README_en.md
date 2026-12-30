@@ -9,22 +9,32 @@ MMMU is a cross-disciplinary graphic reasoning evaluation set for university lev
 - This implementation is aligned with evalscope. The dataset source is the ModelScope dataset `AI-ModelScope/MMMU`, and the default evaluation split is `validation`.
 - [mmmu_gen.py](mmmu_gen.py) reads local parquet data files from `{tool_root_path}/ais_bench/datasets/mmmu` by default.
 - The default prompts are exposed as `MULT_CHOICE_PROMPT` and `OPEN_PROMPT` in [mmmu_gen.py](mmmu_gen.py), so users can customize the multiple-choice and open-question prompts directly in the config file.
-- It is recommended to deploy the dataset under `{tool_root_path}/ais_bench/datasets` (the default path used by dataset tasks). Taking deployment on a Linux server as an example:
+
+Run either set of commands from the repository root. We recommend the ModelScope CLI to download the data files directly without Git LFS.
+
 ```bash
-# Within the Linux server, under the tool root path
-cd ais_bench/datasets
-git lfs install
-git clone https://www.modelscope.cn/datasets/AI-ModelScope/MMMU.git mmmu
+python -m pip install modelscope
+modelscope download AI-ModelScope/MMMU --repo-type dataset --local-dir ais_bench/datasets/mmmu
 ```
-- Execute `tree mmmu/` under `{tool_root_path}/ais_bench/datasets` to check the directory structure. If subject directories or parquet data files are present, the dataset has been deployed successfully.
-    ```
-    mmmu
-    ├── Accounting
-    │   └── validation-*.parquet
-    ├── Agriculture
-    │   └── validation-*.parquet
-    └── ...
-    ```
+
+Alternatively, use Git LFS. If cloning leaves only pointer files, run the last command from the repository root to fetch the data.
+
+```bash
+git lfs install
+git clone https://www.modelscope.cn/datasets/AI-ModelScope/MMMU.git ais_bench/datasets/mmmu
+git -C ais_bench/datasets/mmmu lfs pull
+```
+
+Run `tree ais_bench/datasets/mmmu` from the repository root to inspect the directory structure. File names alone do not confirm a successful download. The default evaluation requires the actual `validation-*.parquet` files for each subject. Files starting with `version https://git-lfs.github.com/spec/v1` are still pointers.
+
+```text
+mmmu
+├── Accounting
+│   └── validation-*.parquet
+├── Agriculture
+│   └── validation-*.parquet
+└── ...
+```
 
 ## Available Dataset Tasks
 ### mmmu_gen
