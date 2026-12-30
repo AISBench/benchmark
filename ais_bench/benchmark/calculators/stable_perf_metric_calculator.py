@@ -129,7 +129,7 @@ class StablePerfMetricCalculator(BasePerfMetricCalculator):
             progress_bar.update(1)
         progress_bar.close()
 
-        if first_max_time is None:
+        if first_max_time is None or last_max_time <= first_max_time:
             raise AISBenchDataContentError(
                 CALC_CODES.CAN_NOT_FIND_STABLE_STAGE,
                 "Can not find a stable stage from performance results! Please check the conccurency plot.",

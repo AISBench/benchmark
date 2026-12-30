@@ -128,19 +128,20 @@ class TestStablePerfMetricCalculator(unittest.TestCase):
         calculator.logger = self.mock_logger
         calculator.stage_section = [0, 0]  # 初始化必要的属性
         
-        # 准备测试数据 - 顺序执行的请求
+        # 准备测试数据 - 三个顺序执行的请求形成非零时长的稳态窗口
         perf_details = {
-            "id": [0, 1],
-            "start_time": [1.0, 2.0],
-            "end_time": [1.5, 2.5],
-            "success": [True, True]
+            "id": [0, 1, 2],
+            "start_time": [1.0, 2.0, 3.0],
+            "end_time": [1.5, 2.5, 3.5],
+            "success": [True, True, True]
         }
         
         # 调用被测试方法
         result = calculator._get_requests_id(perf_details)
         
         # 验证结果
-        self.assertTrue(len(result) >= 0)
+        self.assertEqual(result, [1, 2])
+        self.assertEqual(calculator.stage_section, [2.0, 3.0])
     
     def test_get_requests_id_concurrency_drop(self):
         # 测试并发度下降的情况
@@ -209,6 +210,18 @@ class TestStablePerfMetricCalculator(unittest.TestCase):
         }
 
         with self.assertRaises(AISBenchDataContentError):
+            calculator._get_requests_id(perf_details)
+
+    def test_get_requests_id_rejects_zero_duration(self):
+        calculator = StablePerfMetricCalculator()
+        calculator.max_concurrency = 2
+        perf_details = {
+            "id": [0, 1, 2],
+            "start_time": np.array([1.0, 2.0, 4.0]),
+            "end_time": np.array([3.5, 5.5, 7.0]),
+        }
+
+        with self.assertRaisesRegex(AISBenchDataContentError, "Can not find a stable stage"):
             calculator._get_requests_id(perf_details)
 
     def test_get_requests_id_excludes_requests_after_last_max(self):
