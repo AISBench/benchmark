@@ -16,3 +16,4 @@ from ais_bench.benchmark.models.api_models.tgi_api import TGICustomAPIStream # n
 from ais_bench.benchmark.models.api_models.vllm_custom_api_chat import VllmMultiturnAPIChatStream # noqa: F401
 from ais_bench.benchmark.models.local_models.vllm_offline_vl import VLLMOfflineVLModel
 from ais_bench.benchmark.models.api_models.vita_generate_api import VITAGenerateAPI  # noqa: F401
+from ais_bench.benchmark.models.api_models.vllm_responses_api import VLLMResponsesAPI  # noqa: F401

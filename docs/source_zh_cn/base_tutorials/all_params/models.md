@@ -18,6 +18,8 @@ AISBench Benchmark 支持多种服务化推理后端，包括 vLLM、SGLang、Tr
 | `vllm_api_stream_chat`| 流式访问 vLLM 推理服务，接口为 `v1/chat/completions`| 基于 vLLM 版本支持 `v1/chat/completions` 子服务 | 生成式测评 | 流式接口 | 字符串格式、对话格式、多模态格式 | `from ais_bench.benchmark.configs.models.vllm_api.vllm_api_stream_chat import models as vllm_api_stream_chat` | [vllm_api_stream_chat.py](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/models/vllm_api/vllm_api_stream_chat.py) |
 | `vllm_api_stream_chat_multiturn`| 多轮对话场景的流式访问 vLLM 推理服务，接口为 `v1/chat/completions`| 基于 vLLM 版本支持 `v1/chat/completions` 子服务 | 生成式测评 | 流式接口 | 对话格式 | `from ais_bench.benchmark.configs.models.vllm_api.vllm_api_stream_chat_multiturn import models as vllm_api_stream_chat_multiturn` | [vllm_api_stream_chat_multiturn.py](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/models/vllm_api/vllm_api_stream_chat_multiturn.py) |
 | `vllm_api_function_call_chat`| function call精度测评场景访问 vLLM 推理服务的API ，接口为 `v1/chat/completions`（只适用于[BFCL](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/BFCL/README.md)测评场景| 基于 vLLM 版本支持 `v1/chat/completions` 子服务 | 生成式测评 | 文本接口 | 对话格式 | `from ais_bench.benchmark.configs.models.vllm_api.vllm_api_function_call_chat import models as vllm_api_function_call_chat` | [vllm_api_function_call_chat.py](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/models/vllm_api/vllm_api_function_call_chat.py) |
+| `vllm_api_responses` | 通过 vLLM 兼容 OpenAI 的 Responses API 访问推理服务，接口为 `v1/responses`（支持性能压测，指标口径见下方注意事项）| 基于 vLLM 版本支持 `v1/responses` 子服务 | 生成式测评 | 文本接口 | 字符串格式、对话格式 | `from ais_bench.benchmark.configs.models.vllm_api.vllm_api_responses import models as vllm_api_responses` | [vllm_api_responses.py](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/models/vllm_api/vllm_api_responses.py) |
+| `vllm_api_responses_stream` | 流式访问 vLLM 推理服务，接口为 OpenAI Responses API 的 `v1/responses`（支持性能压测，指标口径见下方注意事项）| 基于 vLLM 版本支持 `v1/responses` 子服务 | 生成式测评 | 流式接口 | 字符串格式、对话格式 | `from ais_bench.benchmark.configs.models.vllm_api.vllm_api_responses_stream import models as vllm_api_responses_stream` | [vllm_api_responses_stream.py](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/models/vllm_api/vllm_api_responses_stream.py) |
 | `vllm_api_old`  | 通过 vLLM 兼容 API 访问推理服务，接口为 `generate`| 基于 vLLM 版本支持 `generate` 子服务 | 生成式测评 | 文本接口 | 字符串格式、多模态格式| `from ais_bench.benchmark.configs.models.vllm_api.vllm_api_old import models as vllm_api_old` | [vllm_api_old.py](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/models/vllm_api/vllm_api_old.py)|
 | `mindie_stream_api_general` | 通过 MindIE 流式 API 访问推理服务，接口为 `infer`| 基于 MindIE 版本支持 `infer` 子服务 | 生成式测评 | 流式接口 | 字符串格式、多模态格式| `from ais_bench.benchmark.configs.models.mindie_api.mindie_stream_api_general import models as mindie_stream_api_general` | [mindie_stream_api_general.py](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/models/mindie_api/mindie_stream_api_general.py) |
 | `triton_api_general`  | 通过 Triton API 访问推理服务，接口为 `v2/models/{model name}/generate`  | 启动支持 Triton API 的推理服务 | 生成式测评 | 文本接口 | 字符串格式、多模态格式| `from ais_bench.benchmark.configs.models.triton_api.triton_api_general import models as triton_api_general` | [triton_api_general.py](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/models/triton_api/triton_api_general.py) |
@@ -72,7 +74,7 @@ models = [ # 相当于自定义配置文件中通过 `from ais_bench.benchmark.c
 | `use_timestamp` | Boolean | 是否按数据集中 timestamp 调度请求。为 True 且数据集中包含 timestamp 时，按 timestamp 发送请求，此时 **request_rate** 与 **traffic_cfg** 不参与调度；为 False 时按 request_rate/traffic_cfg 调度。默认 False。适用于含 timestamp 的数据集（如 Mooncake Trace）。|
 | `traffic_cfg` | Dict | 请求发送速率波动控制参数（具体使用说明请参考 🔗 [请求速率(RPS)分布控制及可视化说明](../../advanced_tutorials/rps_distribution.md)），不填写此项默认不启用该功能。 |
 | `retry` | Int | 连接服务端失败后的最大重试次数。合法范围：[0, 1000] |
-| `api_key` | String | 自定义API key，默认是空字符串。仅支持 `VLLMCustomAPI` 和 `VLLMCustomAPIChat` 模型类型。 |
+| `api_key` | String | 自定义API key，默认是空字符串。仅支持 `VLLMCustomAPI`、`VLLMCustomAPIChat` 和 `VLLMResponsesAPI` 模型类型。 |
 | `host_ip` | String | 服务端 IP 地址，支持合法 IPv4 或 IPv6，例如：`127.0.0.1`、`::1`。当使用 IPv6 字面量时，访问 URL 中会自动转换为带方括号的形式，例如：`http://[::1]:8080/` |
 | `host_port` | Int | 服务端端口号，应与服务化部署指定的端口一致 |
 | `url` | String | 自定义访问推理服务的URL路径(当base url不是http/https://host_ip:host_port的组合时需要配置，配置后host_ip和host_port将被忽略) ，例如当`models`的`type`为`VLLMCustomAPI`时，配置`url`为`https://xxxxxxx/yyyy/`，实际请求访问的URL为`https://xxxxxxx/yyyy/v1/completions`|
@@ -92,6 +94,11 @@ models = [ # 相当于自定义配置文件中通过 `from ais_bench.benchmark.c
 - `batch_size` 设置过大可能导致 CPU 占用过高，请根据硬件条件合理配置。
 - 服务化推理评测 API 默认使用的服务地址为 `localhost:8080`。实际使用时需根据实际部署修改为服务化后端的 IP 和端口。
 - 当使用 IPv6 字面量（如 `::1`、`2001:db8::1`）作为 `host_ip` 时，工具会在生成的访问 URL 中自动为其添加方括号（例如 `http://[2001:db8::1]:8080/`），无需在配置中手动编写方括号。
+- `vllm_api_responses` 和 `vllm_api_responses_stream` 使用 OpenAI Responses API（`v1/responses`）。请求将 `max_out_len` 映射为 `max_output_tokens`。输入和输出 token 数取自响应的 `usage`。若其中一项缺失，汇总器使用配置的分词器补算该项，并保留服务端返回的计数（包括 0）。未配置分词器时，批量报表的逐请求明细将缺失项留空。
+  - 非流式响应仅在状态为 `completed` 或 `incomplete` 且无错误时记为成功。达到 `max_output_tokens` 属于 `incomplete` 的一种情况。
+  - 流式响应收到 `response.completed` 或 `response.incomplete` 时记为成功。收到 `response.failed` 或 `error` 时直接记为失败。若流在终止事件前关闭，AISBench 会重试，总尝试次数由 `retry` 控制。
+  - 端到端时延和吞吐量的统计时间窗均截至终止事件。TTFT 从请求开始计时，到首个非空 `response.output_text.delta` 到达为止。无文本的成功请求仍计入时延和吞吐统计，TTFT 缺失。
+  - 一个文本增量可能包含多个 token，流中没有逐 token 时间戳，因此 TPOT 和 ITL 标为不可用。输出 token 吞吐量仍按输出 token 数计算。
 
 ### Multi-LoRA 路由
 
