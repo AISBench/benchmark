@@ -112,6 +112,37 @@ def _parquet_samples(directory, vision, image_cache_dir):
             yield line, [_image_path(image, cache) for image in images]
 
 
+def _resolve_tsv_images(data, vision):
+    """Resolve each image reference once, independent of TSV row order."""
+    image_map = {}
+    for key, image in zip(data['index'], data['image']):
+        if key in image_map and image_map[key] != image:
+            raise ValueError(f'Conflicting MMMU-Pro TSV images for index {key}')
+        image_map[key] = image
+
+    resolved = {}
+    for key, image in image_map.items():
+        if key in resolved:
+            continue
+        chain = {key}
+        while len(image) <= IMAGE_MAP_LEN:
+            if image in chain:
+                raise ValueError(f'Cyclic MMMU-Pro TSV image reference at index {image}')
+            if image in resolved:
+                image = resolved[image]
+                break
+            if image not in image_map:
+                # The standard split also accepts short inline values.
+                if vision:
+                    raise ValueError(f'Missing MMMU-Pro TSV image index {image} referenced from {key}')
+                break
+            chain.add(image)
+            image = image_map[image]
+        for index in chain:
+            resolved[index] = image
+    return resolved
+
+
 def _samples(path, vision=False, image_cache_dir=None):
     """Prefer the requested official split. Only fall back when its directory is absent."""
     path = Path(get_data_path(path))
@@ -134,10 +165,7 @@ def _samples(path, vision=False, image_cache_dir=None):
         raise
     if 'image' in data:
         data = data[~pd.isna(data['image'])].copy()
-        image_map = dict(zip(data['index'], data['image']))
-        for key, image in image_map.items():
-            if len(image) <= IMAGE_MAP_LEN and (vision or image in image_map):
-                image_map[key] = image_map[image]
+        image_map = _resolve_tsv_images(data, vision)
         images = [toliststr(image_map[k]) for k in data['index']]
         data['image'] = [x[0] if len(x) == 1 else x for x in images]
     if 'image_path' in data:

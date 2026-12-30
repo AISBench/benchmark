@@ -504,22 +504,74 @@ class TestOfficialMMMUPro(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'answer'):
             MMMUProOptions10Dataset.load(str(self.root))
 
+    def _write_tsv(self, path, images):
+        rows = [dict(index=key, question='Q', A='a', B='b', answer='B',
+                     category='Test', image=image) for key, image in images]
+        pd.DataFrame(rows).to_csv(path, sep='\t', index=False)
+
     def test_shared_tsv_image_with_numeric_index(self):
         encoded = base64.b64encode(self.image['bytes']).decode('ascii')
         path = self.root / 'shared.tsv'
         for loader in (MMMUProOptions10Dataset, MMMUProVisionDataset):
             for key in ('0', '001'):
                 with self.subTest(loader=loader, key=key):
-                    rows = [dict(index=idx, question='Q', A='a', B='b', answer='B',
-                                 category='Test', image=data)
-                            for idx, data in [(key, encoded), ('2', key)]]
-                    pd.DataFrame(rows).to_csv(path, sep='\t', index=False)
+                    self._write_tsv(path, [(key, encoded), ('2', key)])
                     ds = loader.load(str(path))
                     self.assertEqual(len(ds), 2)
                     folder = 'options10' if loader == MMMUProOptions10Dataset else 'vision'
                     cache = self.root / f'MMMU_Pro_{folder}_images'
                     self.assertEqual((cache / f'{key}.jpg').read_bytes(), (cache / '2.jpg').read_bytes())
                     (cache / '2.jpg').unlink()
+
+    def test_tsv_conflicting_images_for_same_index(self):
+        red = base64.b64encode(self.image['bytes']).decode('ascii')
+        blue = base64.b64encode(self._image(color='blue')['bytes']).decode('ascii')
+        path = self.root / 'conflict.tsv'
+        self._write_tsv(path, [('001', red), ('001', blue)])
+        for loader in (MMMUProOptions10Dataset, MMMUProVisionDataset):
+            with self.subTest(loader=loader):
+                with self.assertRaisesRegex(ValueError, 'Conflicting.*001'):
+                    loader.load(str(path))
+
+    def test_tsv_same_image_for_duplicate_index(self):
+        encoded = base64.b64encode(self.image['bytes']).decode('ascii')
+        path = self.root / 'duplicate.tsv'
+        self._write_tsv(path, [('001', encoded), ('001', encoded)])
+        for loader in (MMMUProOptions10Dataset, MMMUProVisionDataset):
+            with self.subTest(loader=loader):
+                self.assertEqual(len(loader.load(str(path))), 2)
+
+    def test_vision_tsv_missing_image_reference(self):
+        path = self.root / 'missing.tsv'
+        self._write_tsv(path, [('1', '002')])
+        with self.assertRaisesRegex(ValueError, 'Missing.*002'):
+            MMMUProVisionDataset.load(str(path))
+
+    def test_tsv_image_chain_is_order_independent(self):
+        encoded = base64.b64encode(self.image['bytes']).decode('ascii')
+        rows = [('1', '2'), ('2', '3'), ('3', encoded)]
+        for loader in (MMMUProOptions10Dataset, MMMUProVisionDataset):
+            for reverse in (False, True):
+                with self.subTest(loader=loader, reverse=reverse):
+                    # Separate caches so the first load cannot mask a bad reference.
+                    directory = self.root / f'{loader.__name__}-{reverse}'
+                    directory.mkdir()
+                    path = directory / 'chain.tsv'
+                    self._write_tsv(path, rows[::-1] if reverse else rows)
+                    self.assertEqual(len(loader.load(str(path))), 3)
+                    folder = 'options10' if loader == MMMUProOptions10Dataset else 'vision'
+                    cache = directory / f'MMMU_Pro_{folder}_images'
+                    for key in ('1', '2'):
+                        self.assertEqual((cache / f'{key}.jpg').read_bytes(), (cache / '3.jpg').read_bytes())
+
+    def test_tsv_image_reference_cycles(self):
+        path = self.root / 'cycle.tsv'
+        for rows in ([('1', '1')], [('1', '2'), ('2', '1')]):
+            self._write_tsv(path, rows)
+            for loader in (MMMUProOptions10Dataset, MMMUProVisionDataset):
+                with self.subTest(loader=loader, rows=rows):
+                    with self.assertRaisesRegex(ValueError, 'Cyclic.*1'):
+                        loader.load(str(path))
 
     def test_image_suffix_matches_bytes(self):
         formats = [('JPEG', '.jpg'), ('PNG', '.png'), ('GIF', '.gif'), ('BMP', '.bmp')]
