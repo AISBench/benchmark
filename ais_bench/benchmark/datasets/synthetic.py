@@ -339,10 +339,10 @@ class SyntheticDataset(BaseDataset):
             valid_indices = torch.where(valid_ids)[0]
             self.logger.info(f"prefix length: {prefix_len}")
             prefix_ids = self.generate_valid_random_ids(valid_indices, prefix_len)
-            prefix_str = tokenizer_model.decode(prefix_ids)
+            prefix_str = tokenizer_model.decode(prefix_ids.tolist())
             for _ in tqdm(range(request_count), desc="Constructing synthetic tokenid datasets ..."):
                 input_ids = self.generate_valid_random_ids(valid_indices, request_size)
-                decode_str = prefix_str + tokenizer_model.decode(input_ids)
+                decode_str = prefix_str + tokenizer_model.decode(input_ids.tolist())
                 dataset.append({"question":decode_str,"answer":"aaa"})
 
         else:

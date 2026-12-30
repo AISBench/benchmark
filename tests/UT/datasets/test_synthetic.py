@@ -574,14 +574,28 @@ class TestSyntheticDataset(unittest.TestCase):
             
             dataset_instance = object.__new__(SyntheticDataset)
             
-            dataset = dataset_instance.load(config, model_path=tmpdir)
-            
-            self.assertIsInstance(dataset, Dataset)
-            self.assertEqual(len(dataset), 3)
-            # 验证每个样本都有必需的字段
-            for item in dataset:
-                self.assertIn("question", item)
-                self.assertIn("answer", item)
+            for prefix_len in (0, 2):
+                with self.subTest(prefix_len=prefix_len):
+                    config["TokenIdConfig"]["PrefixLen"] = prefix_len
+                    decode = mock_tokenizer_instance.decode
+                    decode.reset_mock()
+                    dataset = dataset_instance.load(config, model_path=tmpdir)
+
+                    # Tokenizers backed by tiktoken expect a list even for an empty prefix.
+                    calls = decode.call_args_list
+                    self.assertEqual(len(calls), 1 + config["RequestCount"])
+                    request_size = config["TokenIdConfig"]["RequestSize"]
+                    for index, call in enumerate(calls):
+                        ids = call.args[0]
+                        self.assertIsInstance(ids, list)
+                        self.assertTrue(all(isinstance(token, int) for token in ids))
+                        self.assertEqual(len(ids), prefix_len if index == 0 else request_size - prefix_len)
+
+                    self.assertIsInstance(dataset, Dataset)
+                    self.assertEqual(len(dataset), 3)
+                    for item in dataset:
+                        self.assertIn("question", item)
+                        self.assertIn("answer", item)
     
     def test_load_invalid_type(self):
         """测试load方法 - 无效类型（覆盖328-329行）"""
