@@ -73,6 +73,7 @@ _DATASET_MODULES = [
     "ais_bench.benchmark.datasets.swebench_pro",
     "ais_bench.benchmark.datasets.refcoco",
     "ais_bench.benchmark.datasets.hle",
+    "ais_bench.benchmark.datasets.simpleqa_verified",
     "ais_bench.benchmark.datasets.aa_lcr",
     "ais_bench.benchmark.datasets.realworldqa",
     "ais_bench.benchmark.datasets.oneig",
