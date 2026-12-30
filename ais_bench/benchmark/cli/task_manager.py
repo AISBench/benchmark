@@ -40,6 +40,15 @@ class TaskManager:
         # load config
         cfg = self.config_manager.load_config(self.workflow)
 
+        # Dry run validates and dumps the fully expanded configuration without
+        # starting workers, subprocesses, or requests.
+        if self.args.dry_run:
+            self.logger.info(
+                'Dry run mode: workflow execution skipped. '
+                f'Generated config directory: {cfg.work_dir}/configs'
+            )
+            return
+
         # run
         workflow_executor = WorkFlowExecutor(cfg, self.workflow)
         workflow_executor.execute()
