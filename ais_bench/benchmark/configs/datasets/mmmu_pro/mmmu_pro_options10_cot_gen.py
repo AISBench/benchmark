@@ -2,7 +2,6 @@ from ais_bench.benchmark.openicl.icl_prompt_template.icl_prompt_template_mm impo
 from ais_bench.benchmark.openicl.icl_retriever import ZeroRetriever
 from ais_bench.benchmark.openicl.icl_inferencer import GenInferencer
 from ais_bench.benchmark.datasets import MMMUProOptions10Dataset, MMMUProCotEvaluator
-from ais_bench.benchmark.utils.postprocess.text_postprocessors import last_option_postprocess
 
 
 mmmu_pro_reader_cfg = dict(
@@ -27,8 +26,7 @@ mmmu_pro_infer_cfg = dict(
 )
 
 mmmu_pro_eval_cfg = dict(
-    evaluator=dict(type=MMMUProCotEvaluator),
-    pred_postprocessor=dict(type=last_option_postprocess, options="ABCDEFGHIJKL"),
+    evaluator=dict(type=MMMUProCotEvaluator, extract_last_option=True),
 )
 
 mmmu_pro_datasets = [

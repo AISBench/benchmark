@@ -73,6 +73,8 @@ mmmu_pro
 
 Each task prefers its Parquet subdirectory. Missing or empty shards stop evaluation. If the subdirectory is absent, the loader reads the corresponding legacy OpenCompass file (`MMMU_Pro_10c.tsv` or `MMMU_Pro_V.tsv`) from the dataset root. Set `path` directly to the TSV file to select the legacy data explicitly. Multiple TSV rows can reference the same image by its `index`.
 
+Both standard and vision tasks, with or without CoT, extract the last option letter valid for each question. For example, a question with options A through J ignores a reference to panel K after answer B. Questions with 12 options still accept K and L.
+
 **Image cache for Parquet.** Extracted images are cached by content hash under `images/` in the corresponding subdirectory. The file extension follows the embedded image format (JPEG, PNG, WebP, GIF or BMP). JPEG-compatible MPO images retain their original bytes with a `.jpg` extension.
 
 If a cached file differs in size from the original image, the loader rebuilds it from Parquet. If the cache entry is a directory, a symbolic link or another non-regular file, the loader raises an error and leaves the entry untouched.

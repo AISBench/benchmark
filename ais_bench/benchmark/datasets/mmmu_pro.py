@@ -254,6 +254,13 @@ class MMMUProVisionDataset(BaseDataset):
 
 
 class MMMUProEvaluator(BaseEvaluator):
+    def __init__(self, extract_last_option=False):
+        super().__init__()
+        self.extract_last_option = extract_last_option
+
+    def _infer(self, pred, choices):
+        return can_infer(pred, choices)
+
     def score(self, predictions, references):
         overall_key = 'Overall'
         result, overall = {}, {overall_key:[]}
@@ -265,12 +272,16 @@ class MMMUProEvaluator(BaseEvaluator):
         details = []
         special_characters = ['<|im_end|>']
         for pred, refer in zip(predictions, references):
+            choices, answer, category = json.loads(refer)
+            if self.extract_last_option:
+                # The config-level postprocessor cannot see this question's valid options.
+                # Ignore the A in "Answer:" when no valid letter follows it.
+                pred = next((ch for ch in reversed(pred.replace('Answer:', '')) if ch in choices), '')
             detail = {'pred': pred, 'answer': refer, 'correct': False}
             for char in special_characters:
                 if char in pred:
                     pred = pred.replace(char, '')
-            choices, answer, category = json.loads(refer)
-            infer_res = can_infer(pred, choices)
+            infer_res = self._infer(pred, choices)
             
             score = 1 if infer_res == answer else 0
             if score == 1:
@@ -301,38 +312,8 @@ def cot_postproc(response):
         else:
             return cands[0][ANSWER_STR_LEN:]
     return response
-    
-class MMMUProCotEvaluator(BaseEvaluator):
-    def score(self, predictions, references):
-        overall_key = 'Overall'
-        result, overall = {}, {overall_key:[]}
-        if len(predictions) != len(references):
-            return {
-                'error': 'predictions and references have different '
-                'length'
-            }
-        details = []
-        special_characters = ['<|im_end|>']
-        for pred, refer in zip(predictions, references):
-            detail = {'pred': pred, 'answer': refer, 'correct': False}
-            for char in special_characters:
-                if char in pred:
-                    pred = pred.replace(char, '')
-            pred = cot_postproc(pred)
-            choices, answer, category = json.loads(refer)
-            infer_res = can_infer(pred, choices)
-            
-            score = 1 if infer_res == answer else 0
-            if score == 1:
-                detail['correct'] = True
-            details.append(detail)
-            overall[overall_key].append(score)
-            result.setdefault(category, []).append(score)
-        for key in result:
-            result[key] = 100 * sum(result[key]) / len(result[key])
-        overall[overall_key] = 100 * sum(overall[overall_key]) / len(overall[overall_key])
-        sorted_items = sorted(result.items())
-        result = dict(sorted_items)
-        overall.update(result)
-        overall['details'] = details
-        return overall
+
+
+class MMMUProCotEvaluator(MMMUProEvaluator):
+    def _infer(self, pred, choices):
+        return can_infer(cot_postproc(pred), choices)

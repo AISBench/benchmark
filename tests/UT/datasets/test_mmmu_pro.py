@@ -22,6 +22,7 @@ from ais_bench.benchmark.datasets.mmmu_pro import (
     IMAGE_MAP_LEN,
     ANSWER_STR_LEN,
 )
+from ais_bench.benchmark.registry import ICL_EVALUATORS
 
 
 IM_END_TAG = "</im_end>"
@@ -452,7 +453,19 @@ class TestOfficialMMMUPro(unittest.TestCase):
         self.assertEqual(scores['Overall'], 100)
         self.assertEqual(MMMUProEvaluator().score(['C', 'C'], list(ds['answer'])[:2])['Overall'], 0)
 
-    def test_all_configs_keep_k_and_l(self):
+    def test_all_configs_extract_only_current_choices(self):
+        path = self.root / 'legacy.tsv'
+        row = dict(index='0', image=base64.b64encode(self.image['bytes']).decode('ascii'),
+                   question='Q', answer='B', category='Test')
+        row.update({letter: f'opt{letter}' for letter in 'ABCDEFGHIJ'})
+        pd.DataFrame([row]).to_csv(path, sep='\t', index=False)
+        rows = [self._row('short', 4, 'C'), self._row('eleven', 11, 'K'),
+                self._row('long-k', 12, 'K'), self._row('long-l', 12, 'L'),
+                self._row('invalid', 10, 'A')]
+        self._write(self.standard, rows)
+        vision = self.root / 'vision'
+        vision.mkdir()
+        self._write(vision, [dict(r, image=self.image) for r in rows])
         for setting in ('options10', 'vision'):
             for suffix in ('gen', 'cot_gen'):
                 task = f'mmmu_pro_{setting}_{suffix}'
@@ -460,9 +473,18 @@ class TestOfficialMMMUPro(unittest.TestCase):
                     module = import_module(f'ais_bench.benchmark.configs.datasets.mmmu_pro.{task}')
                     cfg = module.mmmu_pro_datasets[0]
                     self.assertEqual(cfg['path'], 'ais_bench/datasets/mmmu_pro')
-                    proc = cfg['eval_cfg']['pred_postprocessor']
-                    for letter in 'KL':
-                        self.assertEqual(proc['type'](f'Answer: {letter}', proc['options']), letter)
+                    loader = cfg['type']
+                    legacy = loader.load(str(path), is_cot=cfg['is_cot'])
+                    official = loader.load(str(self.root), is_cot=cfg['is_cot'])
+                    refs = list(legacy['answer']) + list(official['answer'])
+                    preds = ['Answer: B\nsee panel K.', 'C (panel J)', 'Answer: K\nsee L.',
+                             'Answer: K', 'Answer: L', 'Answer: K']
+                    eval_cfg = cfg['eval_cfg']
+                    self.assertNotIn('pred_postprocessor', eval_cfg)
+                    evaluator = ICL_EVALUATORS.build(eval_cfg['evaluator'])
+                    result = evaluator.score(preds, refs)
+                    self.assertEqual([d['pred'] for d in result['details']], ['B', 'C', 'K', 'K', 'L', ''])
+                    self.assertAlmostEqual(result['Overall'], 100 * 5 / 6)
 
     def test_vision_uses_embedded_image_only(self):
         vision = self.root / 'vision'
